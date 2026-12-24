@@ -1,0 +1,11 @@
+// examples/json — a class and its auto-generated __pack__.
+
+d Point
+	xx: I = 0
+	yy: I = 0
+
+f run() -> I
+	pp = Point({ xx: 3, yy: 4 })
+	tree = pp.__pack__()
+	log("packed a Point")
+	r => 0

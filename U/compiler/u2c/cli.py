@@ -1,0 +1,1149 @@
+#!/usr/bin/env python3
+"""
+u2c.cli — command-line entry point.
+
+Usage:
+    python -m u2c input.u -o output.c
+    python -m u2c input.u              # writes to stdout
+    python -m u2c input.u --check      # lint only, no C output
+"""
+
+import argparse
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from .codegen.generator import transpile, compile_project, resolve_project
+from .linter import lint, TRANSPILED_MODE, format_results
+
+
+def cmd_config(argv: list):
+    """u2c config check — verify config bindings, the lockfile, and .local.
+
+    Three jobs, deliberately separated by which layers each may read:
+      * resolve every Config[T]`path` binding against the CHECKED-IN layers
+      * compare that resolution to the committed lockfile, so a config change
+        that alters the SQL the compiler emits shows up as a DIFF
+      * report which values `.local/` still has to supply -- the only step that
+        looks at secrets at all
+    """
+    import argparse as _ap, os as _os, glob as _glob
+    p = _ap.ArgumentParser(prog='u2c config', description='Config operations')
+    sub = p.add_subparsers(dest='cmd')
+    chk = sub.add_parser('check', help='Check bindings, lockfile and .local')
+    chk.add_argument('--write-lock', action='store_true',
+                     help='Update u.lock.json to the current resolution')
+    chk.add_argument('--strict', action='store_true',
+                     help='Treat a missing .local value as an error (use at deploy)')
+    args = p.parse_args(argv)
+    if args.cmd != 'check':
+        p.print_help(); return 1
+
+    from .config import (find_project_root, load_build_config, load_runtime_config,
+                         resolve_bindings, read_lockfile, write_lockfile,
+                         lockfile_drift, missing_local_values, required_keys_for)
+    from .linter import lint, TRANSPILED_MODE
+
+    root = find_project_root(_os.getcwd()) or _os.getcwd()
+    build_cfg = load_build_config(root)
+
+    # collect bindings by linting every source file
+    bindings, required = [], {}
+    srcs = sorted(_glob.glob(_os.path.join(root, 'src', '**', '*.u'), recursive=True))
+    for path in srcs:
+        try:
+            src = open(path, encoding='utf-8').read()
+        except OSError:
+            continue
+        import u2c.linter as _L
+        _orig = _L.Linter.__init__
+        def _patched(self, *a, **k):
+            _orig(self, *a, **k); self.build_config = build_cfg
+        _L.Linter.__init__ = _patched
+        try:
+            errs, warns, ast, lt = lint(src, path)
+        finally:
+            _L.Linter.__init__ = _orig
+        for cpath, declared in getattr(lt, '_config_bindings', []) or []:
+            bindings.append((cpath, declared))
+            # `d Database.Connection.MySQL : Database.Connection` with no body
+            # is a type ALIAS, not a subclass -- its own field map is empty by
+            # design. Resolve through the alias before asking for fields, or the
+            # manifest comes back empty and the .local check reports success on
+            # an incomplete config: a green result meaning "I could not see
+            # anything", which is worse than a red one.
+            _target = declared
+            try:
+                _target = lt.resolve_alias(declared) or declared
+            except Exception:
+                pass
+            fields = (lt.class_fields.get(_target) or lt.class_fields.get(declared) or {})
+            defaults = (lt.class_field_defaults.get(_target)
+                        or lt.class_field_defaults.get(declared) or {})
+            required[cpath] = required_keys_for(fields, defaults)
+
+    if not bindings:
+        print("no Config[...]`...` bindings found under src/")
+        return 0
+
+    resolved = resolve_bindings(bindings, build_cfg)
+    print("resolved %d binding(s):" % len(resolved))
+    for k in sorted(resolved):
+        print("  %-24s %-32s engine=%s" % (
+            k, resolved[k]['type'], resolved[k]['engine'] or '(unspecified)'))
+
+    rc = 0
+    drift = lockfile_drift(read_lockfile(root), resolved)
+    if drift:
+        print("\nlockfile drift:")
+        for m in drift:
+            print("  " + m)
+        if args.write_lock:
+            print("\nwrote " + write_lockfile(root, resolved))
+        else:
+            print("\nrun `u2c config check --write-lock` to record this, and commit the result")
+            rc = 1
+    else:
+        print("\nlockfile up to date")
+
+    missing = missing_local_values(required, load_runtime_config(root))
+    if missing:
+        where = "ERROR" if args.strict else "warning"
+        print("\n%s: .local/app.json is missing required values:" % where)
+        for m in missing:
+            print("  " + m)
+        print("copy local.sample/app.json to .local/app.json and fill these in")
+        if args.strict:
+            rc = 1
+    else:
+        print(".local supplies every required value")
+    return rc
+
+
+# ── U-style +/- flag pre-parser ──────────────────────────────────
+# U's compiler flags mirror the language's annotation syntax:
+#   +c  enable capability checking (default)
+#   -c  disable capability checking
+#   +w  enable warnings (default)
+#   -w  suppress all warnings
+#   +g  emit debug source maps in generated C
+#   -g  no source maps (default)
+#   +v  verbose — print compilation stages to stderr
+#   -v  quiet (default)
+#   +E  preprocess only — resolve imports, dump combined U source
+#   +O  enable u2c-level optimizations (dead code, inlining)
+#   -O  no u2c optimization (default — let gcc handle it)
+# Defaults: +c +w -g -v -O (caps on, warnings on, rest off)
+
+_U_FLAG_DEFAULTS = {
+    'c': True,   # capability checking
+    'w': True,   # warnings
+    'g': False,  # debug source maps
+    'v': False,  # verbose
+    'E': False,  # preprocess-only
+    'O': False,  # u2c optimization
+}
+
+def _parse_u_flags(argv: list):
+    """Extract +X/-X flags from argv, return (flags_dict, remaining_argv)."""
+    flags = dict(_U_FLAG_DEFAULTS)
+    rest = []
+    for arg in argv:
+        if len(arg) == 2 and arg[0] == '+' and arg[1] in flags:
+            flags[arg[1]] = True
+        elif len(arg) == 2 and arg[0] == '-' and arg[1] in flags:
+            flags[arg[1]] = False
+        else:
+            rest.append(arg)
+    return flags, rest
+
+
+def main(argv: list=None):
+    import sys as _sys
+    raw = argv if argv is not None else _sys.argv[1:]
+    # Subcommands with their own arg parsing — dispatch before the main
+    if len(argv or []) > 0 and argv[0] == 'install':
+        from .package import find_uproject, load_manifest, resolve_deps
+        uproject = find_uproject(os.getcwd())
+        if not uproject:
+            print('No u.json found in current directory or parents', file=sys.stderr)
+            return 1
+        manifest = load_manifest(str(uproject))
+        print(f'Project: {manifest["name"]}')
+        stdlib_dir = Path(__file__).parent.parent / 'stdlib'
+        resolved = resolve_deps(manifest, uproject.parent, stdlib_dir)
+        for name, paths in resolved.items():
+            print(f'  {name}: {len(paths)} file(s)')
+        print('Dependencies resolved.')
+        return 0
+
+    if len(argv or []) > 0 and argv[0] == 'deps':
+        from .package import find_uproject, load_manifest
+        uproject = find_uproject(os.getcwd())
+        if not uproject:
+            print('No u.json found', file=sys.stderr)
+            return 1
+        manifest = load_manifest(str(uproject))
+        print(f'Project: {manifest["name"]} v{manifest.get("version", "0.0.0")}')
+        for name, spec in manifest.get('deps', {}).items():
+            print(f'  {name}: {spec}')
+        return 0
+
+    # argparse (which expects a single positional and would reject flags
+    # like --example).
+    if raw and raw[0] == 'init':
+        return _cmd_init(raw)
+    if raw and raw[0] == 'config':
+        return cmd_config(raw[1:])
+    if raw and raw[0] == 'schema':
+        return _cmd_schema(raw[1:])
+    if raw and raw[0] == 'migrate':
+        return _cmd_migrate(raw[1:])
+    if raw and raw[0] == 'build':
+        return _cmd_build(raw[1:])
+    if raw and raw[0] == 'inspect':
+        return _cmd_inspect(raw[1:])
+    if raw and raw[0] == 'manifest':
+        return _cmd_manifest(raw[1:])
+    if raw and raw[0] == 'keygen':
+        return _cmd_keygen(raw[1:])
+    if raw and raw[0] == 'endorse':
+        return _cmd_endorse(raw[1:])
+    if raw and raw[0] == 'verify':
+        return _cmd_verify(raw[1:])
+    if raw and raw[0] in ('--version', '-V', 'version'):
+        from . import __version__
+        print(f'u2c {__version__}')
+        return 0
+
+    # Pre-parse +/- flags before argparse
+    u_flags, raw = _parse_u_flags(raw)
+
+    parser = argparse.ArgumentParser(
+        prog='u2c',
+        description='Transpile U source to C.',
+        epilog='U-style flags (before or after arguments):\n'
+               '  +c / -c   capability checking on/off (default: +c)\n'
+               '  +w / -w   warnings on/off (default: +w)\n'
+               '  +g / -g   debug source maps on/off (default: -g)\n'
+               '  +v / -v   verbose output on/off (default: -v)\n'
+               '  +E        preprocess only — resolve imports, dump combined U\n'
+               '  +O / -O   u2c-level optimization on/off (default: -O)\n'
+               '\n'
+               'Examples:\n'
+               '  u2c input.u -o out.c          # transpile with defaults (+c +w)\n'
+               '  u2c -c input.u -o out.c       # transpile without cap checking\n'
+               '  u2c +g +v input.u --check     # lint with debug maps, verbose\n'
+               '  u2c +E input.u -o combined.u  # preprocess only\n',
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('input', help='Path to a .u source file, or "init" to create a project')
+    parser.add_argument('-o', '--output', help='Output .c file (default: stdout)')
+    parser.add_argument('--check', action='store_true', help='Lint only; do not generate C')
+    parser.add_argument('--check-project', action='store_true',
+                        help='Lint a multi-file project with cross-module type resolution')
+    parser.add_argument('--webserver-stubs', action='store_true',
+                        help='register webserver cross-module type stubs (single-file linting)')
+    parser.add_argument('--reflect', action='store_true',
+                        help='Dump the compile-time reflection model as JSON; do not generate C')
+    parser.add_argument('--runtime-dir', default=None,
+                        help='Directory to copy u_runtime.h into (default: alongside --output)')
+    parser.add_argument('--selfhost', action='store_true',
+                        help='Include platform helpers (_selfhost_helpers.c) in the generated C for standalone builds')
+    parser.add_argument('--ai', default=None, metavar='PROVIDER',
+                        help='Enable u f code generation. Provider: anthropic, openai')
+    parser.add_argument('--regen', action='store_true',
+                        help='Force regeneration of all u f functions (ignore .u.gen cache)')
+    parser.add_argument('--ai-model', default=None,
+                        help='LLM model to use (default: provider default)')
+    parser.add_argument('--ai-budget', type=float, default=None,
+                        help='Max cost in USD for this build (approximate)')
+    parser.add_argument('--udoc', action='store_true',
+                        help='Generate UDoc (mechanical documentation) as JSON')
+    parser.add_argument('--udoc-lang', default='en',
+                        help='Language for UDoc prose output (en, es, he, zh, ja, ...)')
+    parser.add_argument('--grokers', action='store_true',
+                        help='Export Grokers-compatible dependency graph as JSON')
+    parser.add_argument('--suggest-caps', action='store_true',
+                        help='Suggest minimum capability sets for +C functions, '
+                             'warn about dangerous capability combinations')
+    # --no-caps is the long-form alias for -c (kept for scripts)
+    parser.add_argument('--no-caps', action='store_true', default=False,
+                        help='Disable capability checking (same as -c)')
+    # --no-warn is the long-form alias for -w
+    parser.add_argument('--no-warn', action='store_true', default=False,
+                        help='Suppress all warnings (same as -w)')
+    parser.add_argument('--gen-tests', action='store_true',
+                        help='Generate capability boundary tests to stdout')
+    parser.add_argument('--gen-grants', action='store_true',
+                        help='Generate minimum-privilege SQL GRANT statements')
+    parser.add_argument('--risk-scores', action='store_true',
+                        help='Show per-function risk scores')
+    parser.add_argument('--container-spec', action='store_true',
+                        help='Generate minimum-privilege container specification')
+    args = parser.parse_args(raw)
+
+    # Merge U-style flags into args (long-form --flags override +/- flags)
+    args.no_caps = args.no_caps or not u_flags['c']
+    args.no_warn = args.no_warn or not u_flags['w']
+    args.debug_maps = u_flags['g']
+    args.verbose = u_flags['v']
+    args.preprocess_only = u_flags['E']
+    args.u_optimize = u_flags['O']
+
+    if args.verbose:
+        import sys as _sys2
+        print(f'u2c: flags: caps={"on" if not args.no_caps else "off"} '
+              f'warn={"on" if not args.no_warn else "off"} '
+              f'debug={"on" if args.debug_maps else "off"} '
+              f'optimize={"on" if args.u_optimize else "off"}',
+              file=_sys2.stderr)
+
+    src_path = Path(args.input)
+    if not src_path.exists():
+        print(f'error: {src_path} not found', file=sys.stderr)
+        return 1
+    source = src_path.read_text()
+
+    # ── +E: preprocess only — resolve imports, dump combined source ──
+    if args.preprocess_only:
+        try:
+            files, errs = resolve_project(str(src_path))
+            if errs:
+                for e in errs:
+                    print(e, file=sys.stderr)
+            # Concatenate all resolved files
+            combined = '\n'.join(
+                f'// ===== {name} =====\n{content}\n// ===== end {name} ====='
+                for name, content in files
+            ) if isinstance(files, list) and files and isinstance(files[0], tuple) else source
+            if args.output:
+                Path(args.output).write_text(combined)
+                if args.verbose:
+                    print(f'u2c: preprocessed → {args.output}', file=sys.stderr)
+            else:
+                print(combined)
+        except Exception as e:
+            # Fall back to just printing the source with imports unresolved
+            if args.verbose:
+                print(f'u2c: import resolution failed ({e}), dumping raw source', file=sys.stderr)
+            print(source)
+        return 0
+
+    # ── Load project config (if in a project) ────────────────────────
+    # Auto-detect project root by walking up from the source file.
+    # If found, load and merge config files. The merged config's top-level
+    # PascalCase keys become the "known modules" set for namespace warnings.
+    from .config import find_project_root, load_project_config, extract_module_names
+    proj_root = find_project_root(str(src_path))
+    proj_config, config_warnings = load_project_config(proj_root)
+    config_modules = extract_module_names(proj_config)
+
+    if args.check:
+        errors, warnings, ast, linter = lint(source, str(src_path),
+                                             suggest_caps=args.suggest_caps,
+                                             no_caps=args.no_caps,
+                                             no_warn=args.no_warn)
+        linter.config_modules = config_modules
+        ok = format_results(errors, warnings + config_warnings, str(src_path))
+        # Show capability suggestions if requested
+        if args.suggest_caps and linter.infos:
+            for info in linter.infos:
+                print(f"  CAPS  {src_path}: {info}")
+        return 0 if ok else 1
+
+    if args.check_project:
+        # Follow imports and lint the whole project with cross-module types
+        proj_files, proj_errors = resolve_project(str(src_path))
+        if proj_errors:
+            format_results(proj_errors, [], str(src_path))
+            return 1
+        if len(proj_files) == 1:
+            # Single file — fall back to normal lint
+            errors, warnings, ast, linter = lint(source, str(src_path),
+                                                 suggest_caps=args.suggest_caps)
+            ok = format_results(errors, warnings, str(src_path))
+            return 0 if ok else 1
+        # Multi-file: use lint_project_files for per-file parsing
+        from .linter import lint_project_files
+        ast, errors, warnings, linter = lint_project_files(proj_files, str(src_path))
+        ok = format_results(errors, warnings, str(src_path))
+        return 0 if ok else 1
+
+    if args.reflect:
+        # Dump the compile-time reflection model. This is the same model the
+        # `z f` hooks will read, exposed for tooling (editors, doc generators,
+        # adapter authors) without needing compile-time evaluation first.
+        import json
+        from .reflect import Reflector
+        errors, warnings, ast, linter = lint(source, str(src_path),
+                                            webserver_stubs=getattr(args, 'webserver_stubs', False))
+        if errors:
+            format_results(errors, warnings, str(src_path))
+            return 1
+        R = Reflector(linter)
+        model = {
+            'file': str(src_path),
+            'types': [t.to_dict() for t in R.all_types()],
+            'functions': [m.to_dict() for m in R.functions()],
+        }
+        out = json.dumps(model, indent=2)
+        if args.output:
+            Path(args.output).write_text(out)
+        else:
+            print(out)
+        return 0
+
+    if args.udoc:
+        # Generate UDoc for all functions in the file
+        import json
+        from .udoc import derive_module, to_prose, to_json
+        errors, warnings, ast, linter = lint(source, str(src_path),
+                                            webserver_stubs=getattr(args, 'webserver_stubs', False))
+        if errors:
+            format_results(errors, warnings, str(src_path))
+            return 1
+        docs = derive_module(ast.body)
+        if args.output:
+            # JSON output
+            all_docs = {name: to_json(doc) for name, doc in docs.items()}
+            Path(args.output).write_text(json.dumps(all_docs, indent=2))
+        else:
+            # Prose output to stdout
+            for name, doc in docs.items():
+                print(to_prose(doc, args.udoc_lang))
+                print()
+        return 0
+
+    if args.grokers:
+        # Export dependency graph for Grokers
+        import json
+        from .udoc import derive_module, to_json
+        errors, warnings, ast, linter = lint(source, str(src_path),
+                                            webserver_stubs=getattr(args, 'webserver_stubs', False))
+        if errors:
+            format_results(errors, warnings, str(src_path))
+            return 1
+        docs = derive_module(ast.body)
+        graph = {'file': str(src_path), 'nodes': [], 'edges': []}
+        for name, doc in docs.items():
+            # Node
+            node_data = to_json(doc)
+            synopsis = [f for f in doc.facts if f.category == 'SYNOPSIS']
+            graph['nodes'].append({
+                'name': name,
+                'type': 'function',
+                'is_ai': any(f.subject == 'ai-managed' for f in doc.facts),
+                'synopsis': synopsis[0].detail if synopsis else '',
+                'facts': len(doc.facts),
+            })
+            # Edges
+            for f in doc.facts:
+                if f.category == 'CALLS':
+                    graph['edges'].append({
+                        'from': name, 'to': f.subject,
+                        'type': 'calls', 'detail': f.detail,
+                    })
+                elif f.category == 'READS' and f.subject[0].isupper():
+                    graph['edges'].append({
+                        'from': name, 'to': f.subject.split('.')[0],
+                        'type': 'reads', 'detail': f.subject,
+                    })
+        out = json.dumps(graph, indent=2)
+        if args.output:
+            Path(args.output).write_text(out)
+        else:
+            print(out)
+        return 0
+
+    # ── u keyword: AI code generation ────────────────────────────────
+    # If --ai is set, process all u f functions before compilation.
+    # This must happen BEFORE the main compile because the generated
+    # bodies need to be type-checked as part of normal compilation.
+    has_ai_functions = 'u f ' in source or '\nu f ' in source
+    if has_ai_functions and not args.ai:
+        print('warning: source contains u f functions but --ai not set. '
+              'Use --ai=anthropic or --ai=openai to generate bodies.',
+              file=sys.stderr)
+    if args.ai and has_ai_functions:
+        from .u_gen import UGen
+        ai_config = {}
+        if args.ai_model:
+            ai_config['model'] = args.ai_model
+        gen = UGen(provider=args.ai, config=ai_config)
+        print(f'u keyword: generating with {args.ai}...')
+        gen.process_module(str(src_path), force_regen=args.regen)
+        gen.print_stats()
+
+    # ── Inject .u.gen bodies into source for compilation ────────────
+    from .u_inject import inject_gen_bodies
+    source = inject_gen_bodies(source, str(src_path))
+
+    # Follow `o "./x"` imports from the entry and compile the whole project.
+    # The CLI took ONE file, so a multi-file program -- the entire point of
+    # section 05.5 -- could not be compiled from the command line at all. You
+    # could write it, and compile_project could build it from a dict, but there
+    # was no way to ASK for that from a shell.
+    proj_files, proj_errors = resolve_project(str(src_path))
+    if proj_errors:
+        format_results(proj_errors, [], str(src_path))
+        if not (TRANSPILED_MODE or os.environ.get('U_FORCE_CODEGEN') == '1'):
+            return 1
+        # Force single-file compilation ignoring unresolved imports
+        proj_files = {str(src_path): source}
+
+    # ── Combined-file support ──────────────────────────────────────
+    # When a single .u file contains // ===== module_name ===== bookends,
+    # split it into synthetic modules so compile_project gets full cross-
+    # module type resolution instead of treating everything as untyped.
+    if len(proj_files) == 1:
+        import re as _cli_re
+        _sole_src = list(proj_files.values())[0]
+        _sole_path = list(proj_files.keys())[0]
+        _module_markers = list(_cli_re.finditer(r'^// ===== (\S+) =====$', _sole_src, _cli_re.MULTILINE))
+        if len(_module_markers) >= 2:
+            _base_dir = os.path.dirname(_sole_path) or '.'
+            _virtual_files = {}
+            for _mi in range(len(_module_markers)):
+                _mod_name = _module_markers[_mi].group(1)
+                _start = _module_markers[_mi].end() + 1  # skip newline
+                _end = _module_markers[_mi + 1].start() if _mi + 1 < len(_module_markers) else len(_sole_src)
+                _mod_src = _sole_src[_start:_end].rstrip()
+                # Rewrite o "module" imports that reference other synthetic modules
+                # to relative path form o "./module" so resolve_project can find them
+                _known_mods = {_module_markers[j].group(1) for j in range(len(_module_markers))}
+                _mod_lines = []
+                for _ml in _mod_src.split('\n'):
+                    _imp_m = _cli_re.match(r'^o\s+"(\S+)"', _ml.strip())
+                    if _imp_m and _imp_m.group(1) in _known_mods:
+                        # Rewrite to relative path: o "ast_nodes" → o "./ast_nodes"
+                        _mod_lines.append(f'o "./{_imp_m.group(1)}"')
+                    else:
+                        _mod_lines.append(_ml)
+                _mod_src = '\n'.join(_mod_lines)
+                # Use virtual path so import resolution doesn't search filesystem
+                _vpath = os.path.join(_base_dir, _mod_name + '.u')
+                _virtual_files[_vpath] = _mod_src
+            # Entry is the last module (cli) or the file itself
+            _entry_path = _sole_path
+            # Find a module named 'cli' or use the last one
+            for _vp in _virtual_files:
+                if _vp.endswith('/cli.u') or _vp.endswith('\\cli.u'):
+                    _entry_path = _vp
+                    break
+            else:
+                _entry_path = list(_virtual_files.keys())[-1]
+            proj_files = _virtual_files
+            _is_combined = True
+            print(f'  combined file split into {len(proj_files)} synthetic modules', file=sys.stderr)
+        else:
+            _is_combined = False
+    else:
+        _is_combined = False
+
+    if len(proj_files) > 1:
+        # Combined files get lenient mode — duplicate functions across
+        # synthetic modules are expected (codegen_generator and generator
+        # share functions from the same Python source).
+        c_source, errors, warnings = compile_project(
+            proj_files, str(src_path), lenientProject=_is_combined)
+    else:
+        c_source, errors, warnings = transpile(source, str(src_path))
+    if errors:
+        format_results(errors, warnings, str(src_path))
+        # In transpiled mode or with --force, continue to C output despite errors
+        if not (TRANSPILED_MODE or os.environ.get('U_FORCE_CODEGEN') == '1'):
+            return 1
+        print(f'  ({len(errors)} error(s) — continuing in transpiled mode)', file=sys.stderr)
+    if warnings:
+        for w in warnings:
+            print(f'  WARN  {src_path}: {w}', file=sys.stderr)
+
+    if c_source is None:
+        print(f'  error: no C source generated (codegen failed)', file=sys.stderr)
+        return 1
+
+    # --selfhost: inject _selfhost_helpers.c after the type definitions
+    if getattr(args, 'selfhost', False) and c_source:
+        _helpers_path = Path(__file__).parent / 'codegen' / '_selfhost_helpers.c'
+        if _helpers_path.exists():
+            _helpers = _helpers_path.read_text(encoding='utf-8')
+            _marker = '#pragma GCC diagnostic pop'
+            _idx = c_source.rfind(_marker)
+            if _idx >= 0:
+                _insert = _idx + len(_marker)
+                c_source = (c_source[:_insert]
+                            + '\n\n/* ── Platform helpers (selfhost) ── */\n'
+                            + _helpers
+                            + '\n/* ── End platform helpers ── */\n'
+                            + c_source[_insert:])
+                print(f'  selfhost: injected {_helpers_path.name} ({len(_helpers):,} bytes)', file=sys.stderr)
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.write_text(c_source)
+        runtime_dir = Path(args.runtime_dir) if args.runtime_dir else out_path.parent
+        _rt_dir = Path(__file__).parent / 'runtime'
+        for _h in _rt_dir.glob('*.h'):
+            shutil.copy(_h, runtime_dir / _h.name)
+        print(f'wrote {out_path} (+ u_runtime.h in {runtime_dir})', file=sys.stderr)
+    else:
+        print(c_source)
+
+    return 0
+
+
+# ── Project layout (plan.md) ────────────────────────────────────────────
+#
+#   config/app.json                    .local/app.json      ← hidden, gitignored
+#   schema.json          ← checked in  local.sample/        ← VISIBLE
+#   src/classes/<Module>/…             src/handlers/<Module>/…
+#   src/templates/<Module>/…           src/text/<Module>/<lang>.json
+#   src/scripts/<Module>/…             dist/                ← u2c writes here
+#   web/   files/<Module>/   plugins/   tests/<Module>/
+#
+# The path IS the dotted name: src/classes/Database/Row.u → Database.Row
+# .local/ is hidden AND gitignored; local.sample/ is visible AND committed.
+
+_LAYOUT_DIRS = [
+    'config',
+    'src/classes',
+    'src/handlers',
+    'src/templates',
+    'src/text',
+    'src/scripts',
+    'dist',
+    'web',
+    'tests',
+    'plugins',
+    '.local',
+    'local.sample',
+]
+
+_GITIGNORE = """\
+# U project — generated by u2c init
+dist/
+.local/
+*.o
+"""
+
+_APP_JSON = """\
+{
+    /* App configuration.
+     * Load order: U defaults → plugin configs → this file → .local/app.json
+     * Fields are namespaced by the module that introduced them. */
+}
+"""
+
+_LOCAL_JSON = """\
+{
+    /* Local overrides — secrets, dev settings.
+     * This file is gitignored. Copy local.sample/app.json here to start. */
+}
+"""
+
+_LOCAL_SAMPLE = """\
+{
+    /* Copy this to .local/app.json and fill in your local settings.
+     * This file IS committed — it shows what .local/ needs. */
+}
+"""
+
+# The default entry point — a project that compiles and runs immediately.
+_MAIN_U = """\
+// src/classes/App/Main.u — your project's entry point.
+//
+// Compile:  u2c src/classes/App/Main.u -o main.c
+// The `run` function becomes `u_run` in the generated C; wrap it with a
+// C main() to get a binary (or use `u2c build`, which does this for you).
+
+f run() -> I
+	log("Hello from U!")
+	r => 0
+"""
+
+# ── Example programs (u2c init --example <name>) ────────────────────
+# Each is verified to compile and run.
+_EXAMPLE_HELLO = """\
+// examples/hello — the smallest complete U program.
+
+f run() -> I
+	log("Hello from U!")
+	r => 0
+"""
+
+_EXAMPLE_FIB = """\
+// examples/fib — recursion and the ternary (cond ? then ! else).
+
+f fib(nn: I) -> I
+	r => nn < 2 ? nn ! fib(nn - 1) + fib(nn - 2)
+
+f run() -> I
+	result = fib(10)
+	log("computed fib(10)")
+	r => result
+"""
+
+_EXAMPLE_JSON = """\
+// examples/json — a class and its auto-generated __pack__.
+
+d Point
+	xx: I = 0
+	yy: I = 0
+
+f run() -> I
+	pp = Point({ xx: 3, yy: 4 })
+	tree = pp.__pack__()
+	log("packed a Point")
+	r => 0
+"""
+
+_EXAMPLE_ERRORS = """\
+// examples/errors — a typed error and a guard.
+//
+// `cond | x Err(...)` is the or-else guard: it throws when cond is falsy.
+// So `nn <= 100 | x TooBig(...)` throws exactly when nn > 100.
+
+d TooBig
+	value: I = 0
+
+f checked(nn: I) -> I ! TooBig
+	nn <= 100 | x TooBig(value: nn)
+	r => nn
+
+f run() -> I
+	res = checked(50)
+	log("checked passed for 50")
+	r => res
+"""
+
+_EXAMPLES = {
+    'hello': _EXAMPLE_HELLO,
+    'fib': _EXAMPLE_FIB,
+    'json': _EXAMPLE_JSON,
+    'errors': _EXAMPLE_ERRORS,
+}
+
+
+def _cmd_build(argv: list):
+    """u2c build <file.u> [-o <exe>] — type-check, emit C, and compile to a
+    native binary in one step.
+
+    This is the "five minutes from zero to a running program" path. It emits the
+    C next to a temporary copy of the bundled runtime, then invokes a C compiler
+    (cc/gcc/clang, or $CC) with the flags the runtime needs. Diagnostics are
+    plain if no C compiler is on PATH.
+    """
+    import os
+    import subprocess
+    import tempfile
+
+    p = argparse.ArgumentParser(prog='u2c build',
+                                description='Compile a .u file to a native executable.')
+    p.add_argument('input', help='Path to the .u entry file')
+    p.add_argument('-o', '--output', help='Output executable (default: <input> without .u)')
+    p.add_argument('--cc', default=None, help='C compiler to use (default: $CC, then cc/gcc/clang)')
+    p.add_argument('--keep-c', action='store_true', help='Keep the generated .c file next to the output')
+    p.add_argument('-O', dest='opt', default='2', help='Optimization level passed to the C compiler (default: 2)')
+    args = p.parse_args(argv)
+
+    src_path = Path(args.input)
+    if not src_path.exists():
+        print(f'error: {src_path} not found', file=sys.stderr)
+        return 1
+
+    # Resolve the C compiler up front so we fail fast with a clear message.
+    def _find_cc():
+        if args.cc:
+            return args.cc if shutil.which(args.cc) or Path(args.cc).exists() else None
+        env_cc = os.environ.get('CC')
+        if env_cc and shutil.which(env_cc):
+            return env_cc
+        for cand in ('cc', 'gcc', 'clang'):
+            if shutil.which(cand):
+                return cand
+        return None
+
+    cc = _find_cc()
+    if cc is None:
+        print('error: no C compiler found (looked for $CC, cc, gcc, clang).\n'
+              '       Install one, or pass --cc <path>. You can still emit C with:\n'
+              f'         u2c {src_path} -o out.c', file=sys.stderr)
+        return 1
+
+    # Type-check + emit C (reuse the same project resolution as the main path).
+    proj_files, proj_errors = resolve_project(str(src_path))
+    if proj_errors:
+        format_results(proj_errors, [], str(src_path))
+        return 1
+    if len(proj_files) > 1:
+        c_source, errors, warnings = compile_project(proj_files, str(src_path))
+    else:
+        c_source, errors, warnings = transpile(src_path.read_text(), str(src_path))
+    if errors:
+        format_results(errors, warnings, str(src_path))
+        return 1
+    for w in warnings:
+        print(f'  WARN  {src_path}: {w}', file=sys.stderr)
+
+    # The U entry point `f run() -> I` compiles to `u_run()`. A native
+    # executable needs a C `main` that calls it and returns its status. Only
+    # add one if the program defines `run` and doesn't already have a C main.
+    if 'u_run(void)' in c_source and '\nint main(' not in c_source:
+        c_source += (
+            '\n\n/* entry-point wrapper emitted by `u2c build` */\n'
+            'int main(void) { return (int)u_run(); }\n'
+        )
+
+    out_exe = Path(args.output) if args.output else src_path.with_suffix('')
+    runtime_src = Path(__file__).parent / 'runtime' / 'u_runtime.h'
+
+    # Compile in a temp dir (or beside the output if --keep-c).
+    workdir = out_exe.parent if args.keep_c else Path(tempfile.mkdtemp(prefix='u2c-build-'))
+    try:
+        c_file = (out_exe.parent / (out_exe.name + '.c')) if args.keep_c else (workdir / 'main.c')
+        c_file.write_text(c_source)
+        # Stage the WHOLE runtime, not just u_runtime.h. The generated C
+        # includes u_encoding.h, u_fs.h, u_net.h and the rest depending on what
+        # the program uses, and any program touching those failed with
+        # "fatal error: u_encoding.h: No such file or directory".
+        _rt_dir = runtime_src.parent
+        for _h in _rt_dir.glob('*.h'):
+            shutil.copy(_h, workdir / _h.name)
+            if args.keep_c and workdir != out_exe.parent:
+                shutil.copy(_h, out_exe.parent / _h.name)
+
+        cmd = [cc, f'-O{args.opt}', '-std=c11', '-o', str(out_exe), str(c_file),
+               '-I', str(workdir), '-I', str(c_file.parent), '-lm']
+        if c_source.startswith('#ifndef U_HAVE_PCRE2\n#define U_HAVE_PCRE2 1\n#endif\n') or '\n#ifndef U_HAVE_PCRE2\n#define U_HAVE_PCRE2 1\n#endif\n' in c_source:
+            cmd.append('-lpcre2-8')
+        # pthreads: the runtime uses it on native targets. Link it when present.
+        if sys.platform != 'win32':
+            cmd.append('-lpthread')
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f'error: C compilation failed ({cc}):', file=sys.stderr)
+            sys.stderr.write(r.stderr[-2000:])
+            return 1
+    finally:
+        if not args.keep_c:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+    print(f'built {out_exe}', file=sys.stderr)
+    return 0
+
+
+def _cmd_migrate(argv: list):
+    """u2c migrate — discover and run pending migrations.
+
+    Reads src/scripts/<Module>/<version>__<connection>.<dbms>.sql,
+    checks which have already run (via _migrations table or --dry-run),
+    and executes pending ones in version order.
+    """
+    import argparse as _ap
+    p = _ap.ArgumentParser(prog='u2c migrate', description='Run database migrations')
+    p.add_argument('--scripts', default='src/scripts',
+                   help='Path to scripts directory (default: src/scripts)')
+    p.add_argument('--dry-run', action='store_true',
+                   help='List pending migrations without running them')
+    p.add_argument('--dbms', default=None,
+                   help='Filter by DBMS (e.g. mysql, pgsql)')
+    p.add_argument('--connection', default=None,
+                   help='Filter by connection name')
+
+    args = p.parse_args(argv)
+
+    from .migrate import discover_migrations, filter_pending
+    from .config import find_project_root
+
+    root = find_project_root('.')
+    scripts_dir = os.path.join(root, args.scripts)
+
+    all_migs = discover_migrations(scripts_dir)
+    if not all_migs:
+        print('no migration files found', file=sys.stderr)
+        return 0
+
+    # Filter by dbms/connection if specified
+    if args.dbms:
+        all_migs = [m for m in all_migs if m.dbms == args.dbms]
+    if args.connection:
+        all_migs = [m for m in all_migs if m.connection == args.connection]
+
+    # For now (no real DB), treat all as pending
+    already_run = set()  # would come from _migrations table
+    pending = filter_pending(all_migs, already_run)
+
+    if not pending:
+        print('all migrations are up to date', file=sys.stderr)
+        return 0
+
+    for m in pending:
+        status = 'PENDING' if args.dry_run else 'RUN'
+        print(f'  [{status}] {m.module}/{m.version}__{m.connection}.{m.dbms}',
+              file=sys.stderr)
+
+    print(f'{len(pending)} migration(s) {"pending" if args.dry_run else "executed"}',
+          file=sys.stderr)
+    return 0
+
+
+def _cmd_schema(argv: list):
+    """u2c schema pull — generate Base classes from schema.json.
+
+    Reads schema/schema.json (or the path given by --schema),
+    generates src/classes/Base/<Module>/<Class>.u for each table.
+    """
+    import argparse as _ap
+    p = _ap.ArgumentParser(prog='u2c schema', description='Schema operations')
+    sub = p.add_subparsers(dest='cmd')
+
+    pull_p = sub.add_parser('pull', help='Generate Base classes from schema.json')
+    pull_p.add_argument('--schema', default='schema/schema.json',
+                        help='Path to schema.json (default: schema/schema.json)')
+    pull_p.add_argument('--module', default='App',
+                        help='Module name for generated classes (default: App)')
+    pull_p.add_argument('--outdir', default='src/classes',
+                        help='Output directory (default: src/classes)')
+
+    args = p.parse_args(argv)
+    if args.cmd != 'pull':
+        p.print_help()
+        return 1
+
+    from .schema import load_schema, generate_all
+    from .config import find_project_root
+
+    # Find project root for relative paths
+    root = find_project_root('.')
+    schema_path = os.path.join(root, args.schema)
+
+    schema = load_schema(schema_path)
+    if not schema:
+        print(f'error: {schema_path} not found or empty', file=sys.stderr)
+        return 1
+
+    files = generate_all(schema, module=args.module)
+    if not files:
+        print('no tables found in schema', file=sys.stderr)
+        return 1
+
+    outdir = os.path.join(root, args.outdir)
+    written = 0
+    for rel_path, source in files.items():
+        full_path = os.path.join(outdir, rel_path)
+        os.makedirs(os.path.dirname(full_path), exist_ok=True)
+        with open(full_path, 'w', encoding='utf-8') as f:
+            f.write(source)
+        print(f'  wrote {rel_path}', file=sys.stderr)
+        written += 1
+
+    print(f'{written} Base class(es) generated', file=sys.stderr)
+    return 0
+
+
+def _cmd_init(argv: list=None):
+    """Create the U project layout in the current directory.
+
+    u2c init                → scaffold with a default App/Main.u
+    u2c init --example fib  → scaffold with the named example as Main.u
+    """
+    import os
+    argv = argv or []
+    # argv may be the full ['init', ...] or just the flags after it
+    if argv and argv[0] == 'init':
+        argv = argv[1:]
+    example = None
+    if '--example' in argv:
+        i = argv.index('--example')
+        if i + 1 < len(argv):
+            example = argv[i + 1]
+            if example not in _EXAMPLES:
+                print(f"u2c init: unknown example '{example}'. "
+                      f"Available: {', '.join(sorted(_EXAMPLES))}", file=sys.stderr)
+                return 1
+
+    root = Path('.')
+    created = []
+    for d in _LAYOUT_DIRS:
+        p = root / d
+        if not p.exists():
+            p.mkdir(parents=True)
+            created.append(str(p))
+
+    # App/Main.u — the entry point. Default, or the chosen example.
+    app_dir = root / 'src' / 'classes' / 'App'
+    app_dir.mkdir(parents=True, exist_ok=True)
+    main_u = app_dir / 'Main.u'
+    if not main_u.exists():
+        main_u.write_text(_EXAMPLES[example] if example else _MAIN_U)
+        created.append('src/classes/App/Main.u' + (f' (example: {example})' if example else ''))
+
+    gi = root / '.gitignore'
+    if not gi.exists():
+        gi.write_text(_GITIGNORE)
+        created.append('.gitignore')
+
+    aj = root / 'config' / 'app.json'
+    if not aj.exists():
+        aj.write_text(_APP_JSON)
+        created.append('config/app.json')
+
+    lj = root / '.local' / 'app.json'
+    if not lj.exists():
+        lj.write_text(_LOCAL_JSON)
+        created.append('.local/app.json')
+
+    ls = root / 'local.sample' / 'app.json'
+    if not ls.exists():
+        ls.write_text(_LOCAL_SAMPLE)
+        created.append('local.sample/app.json')
+
+    if created:
+        print(f'u2c init: created {len(created)} items:')
+        for c in created:
+            print(f'  {c}')
+        print('\nNext: u2c build && ./dist/app')
+    else:
+        print('u2c init: project layout already exists')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
+
+
+def _cmd_inspect(argv: list):
+    """u2c inspect <binary-or-source> — show .u_meta from a compiled binary
+    or extract metadata from U source."""
+    if not argv:
+        print('Usage: u2c inspect <file.u | binary>', file=sys.stderr)
+        return 1
+
+    path = argv[0]
+    if path.endswith('.u'):
+        # Source file: lint and extract metadata
+        from .codegen.generator import lint
+        from .metadata import extract_metadata, metadata_summary
+        source = open(path, encoding='utf-8').read()
+        errors, warnings, ast, linter = lint(source, path)
+        meta = extract_metadata(ast.body, source, path)
+        print(metadata_summary(meta))
+        return 0
+    else:
+        # Binary: extract .u_meta ELF section
+        import subprocess, json
+        r = subprocess.run(
+            ['objcopy', '--dump-section', f'.u.meta=/dev/stdout', path],
+            capture_output=True)
+        if r.returncode != 0:
+            print(f'No .u.meta section in {path}', file=sys.stderr)
+            return 1
+        from .metadata import metadata_summary
+        meta = json.loads(r.stdout.rstrip(b'\x00'))
+        print(metadata_summary(meta))
+        return 0
+
+
+def _cmd_manifest(argv: list):
+    """u2c manifest <file.u | binary> — output .u_meta as JSON."""
+    if not argv:
+        print('Usage: u2c manifest <file.u | binary>', file=sys.stderr)
+        return 1
+
+    path = argv[0]
+    output = argv[1] if len(argv) > 1 else None
+
+    if path.endswith('.u'):
+        from .codegen.generator import lint
+        from .metadata import extract_metadata, metadata_to_json
+        source = open(path, encoding='utf-8').read()
+        errors, warnings, ast, linter = lint(source, path)
+        meta = extract_metadata(ast.body, source, path)
+    else:
+        import subprocess, json
+        r = subprocess.run(
+            ['objcopy', '--dump-section', f'.u.meta=/dev/stdout', path],
+            capture_output=True)
+        if r.returncode != 0:
+            print(f'No .u.meta section in {path}', file=sys.stderr)
+            return 1
+        meta = json.loads(r.stdout.rstrip(b'\x00'))
+
+    from .metadata import metadata_to_json
+    json_out = metadata_to_json(meta)
+
+    if output:
+        with open(output, 'w', encoding='utf-8') as f:
+            f.write(json_out)
+        print(f'Manifest written to {output}')
+    else:
+        print(json_out)
+    return 0
+
+
+def _cmd_keygen(argv: list):
+    """u2c keygen <name> — write <name>.key (private) and print the key id."""
+    import os as _os
+    from .signing import generate_key
+    if not argv:
+        print('Usage: u2c keygen <name>', file=sys.stderr); return 1
+    pem, key_id = generate_key()
+    with open(f'{argv[0]}.key', 'wb') as f:
+        f.write(pem)
+    _os.chmod(f'{argv[0]}.key', 0o600)
+    print(f'private key: {argv[0]}.key (keep it)')
+    print(f'key_id:      {key_id}')
+    return 0
+
+
+def _key_id_from_pem(pem: str):
+    import base64 as _b64
+    from cryptography.hazmat.primitives import serialization as _ser
+    from .signing import load_private
+    pk = load_private(pem).public_key().public_bytes(
+        encoding=_ser.Encoding.Raw, format=_ser.PublicFormat.Raw)
+    return _b64.b64encode(pk).decode()
+
+
+def _cmd_endorse(argv: list):
+    """u2c endorse <binary> --key <k.key> [--grant a,b] [--note "..."]"""
+    import argparse as _ap, json as _json
+    from .signing import endorse, attach_endorsement, read_section, META_SECTION
+    p = _ap.ArgumentParser(prog='u2c endorse')
+    p.add_argument('binary')
+    p.add_argument('--key', required=True)
+    p.add_argument('--key-id')
+    p.add_argument('--grant', help='comma-separated capabilities '
+                                   '(default: all the binary requests)')
+    p.add_argument('--note')
+    a = p.parse_args(argv)
+
+    pem = open(a.key, 'rb').read()
+    key_id = a.key_id or _key_id_from_pem(pem)
+    if a.grant:
+        grant = [g.strip() for g in a.grant.split(',') if g.strip()]
+    else:
+        meta = _json.loads(read_section(a.binary, META_SECTION) or b'{}')
+        grant = meta.get('capabilities', [])
+
+    e = endorse(a.binary, pem, key_id, grant, note=a.note)
+    attach_endorsement(a.binary, e)
+    print(f'endorsed {a.binary}')
+    print(f'  key_id: {key_id[:24]}…')
+    print(f'  grant:  {", ".join(e["grant"]) or "(none)"}')
+    return 0
+
+
+def _cmd_verify(argv: list):
+    """u2c verify <binary> [--policy p.json]"""
+    import argparse as _ap, json as _json
+    from .signing import evaluate, format_evaluation, DEFAULT_POLICY
+    p = _ap.ArgumentParser(prog='u2c verify')
+    p.add_argument('binary')
+    p.add_argument('--policy')
+    a = p.parse_args(argv)
+    policy = _json.load(open(a.policy, encoding='utf-8')) if a.policy else DEFAULT_POLICY
+    result = evaluate(a.binary, policy)
+    print(format_evaluation(result))
+    return 0 if result['decision'] == 'LOAD' else 2

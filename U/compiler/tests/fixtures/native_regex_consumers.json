@@ -1,0 +1,132 @@
+[
+  {
+    "name": "return42",
+    "source": "f main() -> I\n\tr => 42\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "hello",
+    "source": "f main() -> I\n\tlog(\"hello U\")\n\tr => 0\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "function_call",
+    "source": "f add(aa: I, bb: I) -> I\n\tr => aa + bb\nf main() -> I\n\tr => add(20,22)\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "recursion",
+    "source": "f fib(nn: I) -> I\n\tnn <= 1 ? r => nn\n\tr => fib(nn-1) + fib(nn-2)\nf main() -> I\n\tr => fib(10)\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "branch",
+    "source": "f main() -> I\n\txx: I = 9\n\txx > 3 ? r => 42\n\tr => 0\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "list_one_based",
+    "source": "f main() -> I\n\titems: [I] = [17,25]\n\tr => items[1] + items[2]\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "list_negative",
+    "source": "f main() -> I\n\titems: [I] = [17,25]\n\tr => items[-1] + items[-2]\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "map_zero",
+    "source": "f main() -> I\n\titems: {I:I} = {0:17,-1:25}\n\tr => (items[0] x 0) + (items[-1] x 0)\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "unicode_text",
+    "source": "f main() -> I\n\tlog(\"U caf\u00e9 \u03b1 \ud83d\ude00\")\n\tr => 0\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "rational_division",
+    "source": "f main() -> I\n\tratio: Q = 7 / 3\n\tr => ratio == (7/3) ? 42 ! 0\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "unsigned_wrap",
+    "source": "f main() -> I\n\txx: U8 = 255\n\tyy: U8 = xx + 1\n\tr => I(yy)\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "list_copy",
+    "source": "f main() -> I\n\txx: [I]+M = [1,2,3]\n\tyy: [I]+M = c xx\n\txx[1] = 42\n\tr => yy[1] == 1 ? xx[1] ! 0\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "class_fields",
+    "source": "d Cell\n\tvalue: I = 42\nf main() -> I\n\tcc: Cell = Cell()\n\tr => cc.value\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "lambda_map",
+    "source": "f main() -> I\n\titems: [I] = [20,21]\n\tdoubled: [I] = items.map(xx => xx*2)\n\tr => doubled[2]\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "nullable",
+    "source": "f main() -> I\n\txx: I+N = none\n\tr => xx ?? 42\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "flat_list",
+    "source": "f main() -> I\n\txx: [I]+R(Flat) = [17,25]\n\tr => xx[1]+xx[2]\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "invalid_undefined",
+    "source": "f main() -> I\n\tr => missing_value\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "invalid_type",
+    "source": "f main() -> I\n\tr => \"wrong\"\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "invalid_parse",
+    "source": "f main( -> I\n\tr => 0\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "invalid_zero_index",
+    "source": "f main() -> I\n\titems: [I] = [1,2]\n\tr => items[0]\n",
+    "origin": "unchanged 20-case P1/P2 matrix"
+  },
+  {
+    "name": "stored_callback_scalar",
+    "source": "f demo() -> I\n\tcallback = (value: I) => value + 1\n\tr => 42\n",
+    "origin": "added expression-position callback consumer probe",
+    "expected_gcc_exit": 0,
+    "escape_calls_required": false
+  },
+  {
+    "name": "stored_callback_list",
+    "source": "f demo() -> I\n\tcallback = (value: I) => [value, 2]\n\tr => 42\n",
+    "origin": "added expression-position callback consumer probe",
+    "expected_gcc_exit": 0,
+    "escape_calls_required": false
+  },
+  {
+    "name": "stored_callback_range",
+    "source": "f demo() -> I\n\tcallback = (value: I) => [1..value]\n\tr => 42\n",
+    "origin": "added expression-position callback consumer probe",
+    "expected_gcc_exit": 0,
+    "escape_calls_required": true,
+    "P2d_expected_gcc_exit": 1
+  },
+  {
+    "name": "stored_callback_map",
+    "source": "f demo() -> I\n\tcallback = (value: I) => {\"key\": value}\n\tr => 42\n",
+    "origin": "added expression-position callback consumer probe",
+    "expected_gcc_exit": 0,
+    "escape_calls_required": true,
+    "P2d_expected_gcc_exit": 1
+  }
+]

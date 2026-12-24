@@ -1,0 +1,4 @@
+{
+  "additional_strlen": ["s:w", "strlen", [null], "int64_t"],
+  "quotient": ["ww:w", "ldiv", ["long", "long"], "int64_t", "quot"]
+}

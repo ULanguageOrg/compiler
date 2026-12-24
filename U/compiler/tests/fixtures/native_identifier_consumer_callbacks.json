@@ -1,0 +1,42 @@
+[
+  {
+    "name": "alias_chain-0-O0",
+    "source": "f demo() -> I\n\tcallback = (value: I) => value\n\tother = callback\n\tthird = other\n\tr => third(20) + callback(22)\n"
+  },
+  {
+    "name": "bool_composition-0-O0",
+    "source": "f demo() -> L\n\tcallback = (value: I) => value > 1\n\tr => callback(42) && callback(3)\n"
+  },
+  {
+    "name": "c_parameter_name-0-O0",
+    "source": "f demo() -> I\n\tcallback = (free: I) => free\n\tr => callback(42)\n"
+  },
+  {
+    "name": "composition-0-O0",
+    "source": "f demo() -> I\n\tcallback = (value: I) => value\n\tr => callback(-7) + callback(49)\n"
+  },
+  {
+    "name": "independent_scopes-0-O0",
+    "source": "f helper() -> I\n\tcallback = (value: I) => value * 2\n\tr => callback(10)\nf demo() -> I\n\tcallback = (value: I) => value\n\tr => helper() + callback(22)\n"
+  },
+  {
+    "name": "local_shadows_global-0-O0",
+    "source": "f callback(value: I) -> I\n\tr => 100\nf demo() -> I\n\tcallback = (value: I) => value\n\tr => callback(42)\n"
+  },
+  {
+    "name": "max_result-0-O0",
+    "source": "f demo() -> I\n\tcallback = (value: I) => 2147483647\n\tr => callback(1)\n"
+  },
+  {
+    "name": "min_result-0-O0",
+    "source": "f demo() -> I\n\tcallback = (value: I) => -2147483648\n\tr => callback(1)\n"
+  },
+  {
+    "name": "ordered_arguments-0-O0",
+    "source": "f first() -> I\n\tlog(\"first\")\n\tr => 19\nf second() -> I\n\tlog(\"second\")\n\tr => 23\nf demo() -> I\n\tcallback = (left: I, right: I) => left + right\n\tr => callback(first(), second())\n"
+  },
+  {
+    "name": "typed_two_args-0-O0",
+    "source": "f demo() -> I\n\tcallback = (left: I, right: I) => left + right\n\tr => callback(19, 23)\n"
+  }
+]

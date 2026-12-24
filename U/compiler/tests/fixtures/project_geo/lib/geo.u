@@ -1,0 +1,13 @@
+d Point
+	xx: I +M = 0
+	yy: I +M = 0
+
+	f manhattan(other: Point) -> I
+		dx = t.xx - other.xx
+		dy = t.yy - other.yy
+		ax = dx < 0 ? 0 - dx : dx
+		ay = dy < 0 ? 0 - dy : dy
+		r => ax + ay
+
+f origin() -> Point
+	r => Point({ xx: 0, yy: 0 })

@@ -1,0 +1,322 @@
+[
+ {
+  "lang": "javascript",
+  "name": "Hello World",
+  "out": "f greet(name: S) -> S\n\tr => \"Hello, \" + name + \"!\"\n\nlog(greet(\"World\"))"
+ },
+ {
+  "lang": "javascript",
+  "name": "Fibonacci",
+  "out": "f fib(nn: I) -> I\n\tnn < 2 ? r => nn\n\tr => fib(nn - 1) + fib(nn - 2)"
+ },
+ {
+  "lang": "javascript",
+  "name": "Factorial",
+  "out": "f factorial(nn: I) -> I\n\tnn <= 1 ? r => 1\n\tr => nn * factorial(nn - 1)"
+ },
+ {
+  "lang": "javascript",
+  "name": "Map + Filter",
+  "out": "nums: [I] +R = [1, 2, 3, 4, 5]\n\nresult = nums.filter(xx => xx > 2).map(xx => xx * 2)"
+ },
+ {
+  "lang": "javascript",
+  "name": "Reduce sum",
+  "out": "f sum(arr: [I] +R)\n\tr => arr.reduce((acc, val) => acc + val, 0)"
+ },
+ {
+  "lang": "javascript",
+  "name": "Find first",
+  "out": "f findBig(arr: [I] +R)\n\tr => arr.find(xx => xx > 100)"
+ },
+ {
+  "lang": "javascript",
+  "name": "Class + method",
+  "out": "d Point\n\tx: I +M = 0\n\ty: I +M = 0\n\tf distanceTo(other: I)\n\t\tdx: I = t.x - other.x\n\t\tdy: I = t.y - other.y\n\t\tr => (dx * dx + dy * dy) ^ 0.5"
+ },
+ {
+  "lang": "javascript",
+  "name": "Inheritance",
+  "out": "d Shape\n\tf area() -> I\n\t\tr => 0\n\nd Circle : Shape\n\tr: I +M = 0\n\tf area() -> R\n\t\tr => 3.14159 * t.r * t.r"
+ },
+ {
+  "lang": "javascript",
+  "name": "Null guard",
+  "out": "f safeDivide(aa: I|N, bb: I) -> none\n\tbb == 0 ? r => none\n\tr => aa / bb"
+ },
+ {
+  "lang": "javascript",
+  "name": "Clamp",
+  "out": "f clamp(val: I, lo: I, hi: I)\n\tval < lo ? r => lo\n\tval > hi ? r => hi\n\tr => val"
+ },
+ {
+  "lang": "javascript",
+  "name": "String ops",
+  "out": "f normalize(ss: S)\n\tr => ss.trim().to_lower().replace(\" \", \"_\")"
+ },
+ {
+  "lang": "javascript",
+  "name": "Higher-order",
+  "out": "f apply(fn: I, value: I)\n\tr => fn(value)\n\nresult = apply(xx => xx * 2, 21)"
+ },
+ {
+  "lang": "javascript",
+  "name": "Default param",
+  "out": "f greet(name: S = \"World\") -> S\n\tr => \"Hello, \" + name"
+ },
+ {
+  "lang": "javascript",
+  "name": "Ternary chain",
+  "out": "f classify(nn: I) -> S\n\tr => nn > 0 ? \"positive\" ! nn < 0 ? \"negative\" ! \"zero\""
+ },
+ {
+  "lang": "javascript",
+  "name": "Object literal",
+  "out": "config = {host: \"localhost\", port: 5432, debug: false}"
+ },
+ {
+  "lang": "javascript",
+  "name": "Arrow fns",
+  "out": "double = xx => xx * 2\n\nadd = (aa, bb) => aa + bb\n\ngreet = name => \"Hi \" + name"
+ },
+ {
+  "lang": "javascript",
+  "name": "Split + map",
+  "out": "text: S = \"hello world foo\"\n\nlengths = text.split(\" \").map(ww => ww.length)"
+ },
+ {
+  "lang": "javascript",
+  "name": "For loop",
+  "out": "f sumRange(nn: I)\n\ttotal: I +M = 0\n\t[1..nn].on(ii => (\n\t\ttotal = total + ii\n\t))\n\tr => total"
+ },
+ {
+  "lang": "javascript",
+  "name": "Async",
+  "out": "f+A fetchData(url: I)\n\tresponse = fetch(url)\n\tr => response.json()"
+ },
+ {
+  "lang": "javascript",
+  "name": "Set check",
+  "out": "f hasItem(ss: I, item: I)\n\tr => ss.has(item)"
+ },
+ {
+  "lang": "javascript",
+  "name": "typeof guard",
+  "out": "f isNum(val: I) -> L\n\tval :: R ? r => true\n\tr => false"
+ },
+ {
+  "lang": "javascript",
+  "name": "Template literal",
+  "out": "f greet(name: I, age: I) -> S\n\tr => \"Hello {name}, you are {age}\""
+ },
+ {
+  "lang": "python",
+  "name": "Hello World",
+  "out": "f greet(name: S) -> S\n\tr => \"Hello, {name}!\"\nlog(greet(\"World\"))"
+ },
+ {
+  "lang": "python",
+  "name": "Fibonacci",
+  "out": "f fib(nn: I)\n\tnn < 2 ? r => nn\n\tr => fib(nn - 1) + fib(nn - 2)"
+ },
+ {
+  "lang": "python",
+  "name": "Factorial",
+  "out": "f factorial(nn: I) -> I\n\tnn <= 1 ? r => 1\n\tr => nn * factorial(nn - 1)"
+ },
+ {
+  "lang": "python",
+  "name": "List comp",
+  "out": "nums = [1, 2, 3, 4, 5]\nresult = nums.filter(xx => xx > 2).map(xx => xx * 2)"
+ },
+ {
+  "lang": "python",
+  "name": "Class",
+  "out": "d Point\n\tx: I +M = 0\n\ty: I +M = 0\n\tf distance_to(other: I)\n\t\tdx = t.x - other.x\n\t\tdy = t.y - other.y\n\t\tr => (dx * dx + dy * dy) ^ 0.5"
+ },
+ {
+  "lang": "python",
+  "name": "Inheritance",
+  "out": "d Shape\n\tf area() -> I\n\t\tr => 0\n\nd Circle : Shape\n\tr: I +M = 0\n\tf area() -> R\n\t\tr => 3.14159 * t.r * t.r"
+ },
+ {
+  "lang": "python",
+  "name": "Guard",
+  "out": "f safe_divide(aa: I, bb: I)\n\tbb == 0 ? r => none\n\tr => aa / bb"
+ },
+ {
+  "lang": "python",
+  "name": "Clamp",
+  "out": "f clamp(val: I, lo: I, hi: I)\n\tval < lo ? r => lo\n\tval > hi ? r => hi\n\tr => val"
+ },
+ {
+  "lang": "python",
+  "name": "String ops",
+  "out": "f normalize(ss: I)\n\tr => ss.trim().lower().replace(\" \", \"_\")"
+ },
+ {
+  "lang": "python",
+  "name": "Default param",
+  "out": "f greet(name: S = \"World\") -> S\n\tr => \"Hello, {name}\""
+ },
+ {
+  "lang": "python",
+  "name": "Lambda+map",
+  "out": "double = xx => xx * 2\nnums = [1, 2, 3].map(double)"
+ },
+ {
+  "lang": "python",
+  "name": "Ternary",
+  "out": "f classify(nn: I) -> S\n\tr => nn > 0 ? \"positive\" ! nn < 0 ? \"negative\" ! \"zero\""
+ },
+ {
+  "lang": "python",
+  "name": "Dict",
+  "out": "config = {\n\t\"host\": \"localhost\",\n\t\"port\": 5432,\n\t\"debug\": false\n}"
+ },
+ {
+  "lang": "python",
+  "name": "For loop",
+  "out": "f sum_range(nn: I)\n\ttotal: I +M = 0\n\t[1..nn + 1].on(ii => (\n\t\ttotal = total + ii\n\t))\n\tr => total"
+ },
+ {
+  "lang": "python",
+  "name": "Async",
+  "out": "f+A fetch_data(url: I)\n\tresponse = aiohttp.get(url)\n\tr => response.json()"
+ },
+ {
+  "lang": "python",
+  "name": "Set check",
+  "out": "f has_item(ss: I, item: I)\n\tr => item in ss"
+ },
+ {
+  "lang": "python",
+  "name": "Split+join",
+  "out": "f word_count(text: I)\n\twords = text.split(\" \")\n\tr => words.len"
+ },
+ {
+  "lang": "python",
+  "name": "Type hints",
+  "out": "f add(aa: I, bb: I) -> I\n\tr => aa + bb"
+ },
+ {
+  "lang": "python",
+  "name": "Enumerate",
+  "out": "f find_index(arr: I, target: I)\n\tarr.on((val, ii) => (\n\t\tval == target ? r => ii\n\t))\n\tr => -1"
+ },
+ {
+  "lang": "python",
+  "name": "Type check",
+  "out": "f is_string(val: I)\n\tr => val :: S"
+ },
+ {
+  "lang": "python",
+  "name": "Type convert",
+  "out": "f to_int(val: I)\n\tr => I(val)"
+ },
+ {
+  "lang": "python",
+  "name": "Decorator",
+  "out": "f logged(fn: I)\n\t// [not translatable to U] Python *args/**kwargs has no direct U equivalent \u2014 def wrapper(*args):\n\t\tlog(\"calling {fn.__name__}\")\n\t\t// [not translatable to U] Python *args/**kwargs has no direct U equivalent \u2014 return fn(*args)\n\tr => wrapper"
+ },
+ {
+  "lang": "typescript",
+  "name": "Hello World",
+  "out": "f greet(name: S) -> S\n\tr => \"Hello, \" + name + \"!\""
+ },
+ {
+  "lang": "typescript",
+  "name": "Typed function",
+  "out": "f add(aa: I, bb: I) -> I\n\tr => aa + bb"
+ },
+ {
+  "lang": "typescript",
+  "name": "Interface",
+  "out": "d Drawable"
+ },
+ {
+  "lang": "typescript",
+  "name": "Generic class",
+  "out": "d Box\n\tvalue: I +M = 0\n\tf get()\n\t\tr => t.value"
+ },
+ {
+  "lang": "typescript",
+  "name": "Enum",
+  "out": "d Color\n\tRed: I +G = 0\n\tGreen: I +G = 1\n\tBlue: I +G = 2"
+ },
+ {
+  "lang": "typescript",
+  "name": "Nullable",
+  "out": "f safeDivide(aa: I|N, bb: I) -> none\n\tbb == 0 ? r => none\n\tr => aa / bb"
+ },
+ {
+  "lang": "typescript",
+  "name": "Array methods",
+  "out": "f process(items: [I] +R)\n\tr => items.filter(xx => xx > 0).map(xx => xx * 2).reduce((aa, bb) => aa + bb, 0)"
+ },
+ {
+  "lang": "typescript",
+  "name": "Class + method",
+  "out": "d Point\n\tx: I +M = 0\n\ty: I +M = 0\n\tf distanceTo(other: I)\n\t\tdx: I = t.x - other.x\n\t\tdy: I = t.y - other.y\n\t\tr => (dx * dx + dy * dy) ^ 0.5"
+ },
+ {
+  "lang": "typescript",
+  "name": "Async",
+  "out": "f+A fetchData(url: S)\n\tresponse = fetch(url)\n\tr => response.text()"
+ },
+ {
+  "lang": "typescript",
+  "name": "Union type",
+  "out": "f format(val: I)\n\tval :: R ? r => S(val)\n\tr => val"
+ },
+ {
+  "lang": "typescript",
+  "name": "Readonly",
+  "out": "d Config"
+ },
+ {
+  "lang": "typescript",
+  "name": "Record",
+  "out": "scores = {alice: 95, bob: 87}"
+ },
+ {
+  "lang": "typescript",
+  "name": "Type guard",
+  "out": "f isString(val: I) -> L\n\tr => val :: S"
+ },
+ {
+  "lang": "typescript",
+  "name": "Optional param",
+  "out": "f greet(name: S, greeting: S +N) -> S\n\tr => greeting ?? \"Hello\" + \", \" + name"
+ },
+ {
+  "lang": "typescript",
+  "name": "Destructuring",
+  "out": "f getXY(point: I) -> [I] +R\n\t{xx, yy} = point\n\tr => [xx, yy]"
+ },
+ {
+  "lang": "typescript",
+  "name": "Map/Set",
+  "out": "f uniqueWords(text: S)\n\tr => Set(text.split(\" \"))"
+ },
+ {
+  "lang": "typescript",
+  "name": "For...of",
+  "out": "f sum(arr: I)\n\ttotal: I +M = 0\n\tarr.on(xx => (\n\t\ttotal = total + xx\n\t))\n\tr => total"
+ },
+ {
+  "lang": "typescript",
+  "name": "Switch",
+  "out": "f httpStatus(code: I)\n\tcode == 200 ? r => \"OK\"\n\tcode == 404 ? r => \"Not Found\"\n\tcode == 500 ? r => \"Server Error\"\n\tr => \"Unknown\""
+ },
+ {
+  "lang": "typescript",
+  "name": "Try/catch",
+  "out": "f safeParse(json: S)\n\tx.on([\n\t\t(err: Error) => (\n\t\t\tr => none\n\t\t)\n\t])\n\tr => /* [not translatable to U] JSON.parse \u2014 U uses schema-based __unpack__/__pack__, not a JSON global */ none"
+ },
+ {
+  "lang": "typescript",
+  "name": "Generic fn",
+  "out": "f first(arr: I)\n\tr => arr[0]"
+ }
+]
