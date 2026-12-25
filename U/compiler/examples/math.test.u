@@ -1,0 +1,26 @@
+// math.test.u — example test file for `u2c test`
+
+f fib(nn: I) -> I
+	r => nn < 2 ? nn ! fib(nn - 1) + fib(nn - 2)
+
+f factorial(nn: I) -> I
+	nn <= 1 ? r => 1
+	r => nn * factorial(nn - 1)
+
+f main(args: [S]) -> I
+	// Fibonacci
+	fib(0) != 0 ? r => 1
+	fib(1) != 1 ? r => 2
+	fib(10) != 55 ? r => 3
+	fib(20) != 6765 ? r => 4
+	log("PASS: fibonacci")
+
+	// Factorial
+	factorial(0) != 1 ? r => 10
+	factorial(1) != 1 ? r => 11
+	factorial(5) != 120 ? r => 12
+	factorial(10) != 3628800 ? r => 13
+	log("PASS: factorial")
+
+	log("All tests passed")
+	r => 0

@@ -194,6 +194,18 @@ def main(argv: list=None):
     # like --example).
     if raw and raw[0] == 'init':
         return _cmd_init(raw)
+    if raw and raw[0] == 'test':
+        from .test_runner import cmd_test
+        return cmd_test(raw[1:])
+    if raw and raw[0] == 'publish':
+        from .registry import cmd_publish
+        return cmd_publish(raw[1:])
+    if raw and raw[0] == 'search':
+        from .registry import cmd_search
+        return cmd_search(raw[1:])
+    if raw and raw[0] == 'add':
+        from .registry import cmd_add
+        return cmd_add(raw[1:])
     if raw and raw[0] == 'config':
         return cmd_config(raw[1:])
     if raw and raw[0] == 'schema':

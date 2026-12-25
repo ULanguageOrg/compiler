@@ -1,161 +1,186 @@
-"""
-u2c.registry — runtime module registration (turn 20).
+"""u2c registry — package publishing and search.
 
-A module loaded at runtime (JIT plugin loading) declares the capabilities
-it needs via `o` lines and `c` capability imports:
-
-    o Users.login => (...)
-    c Network.HTTP.get
-    c Database.query
-
-The root application pre-declares which capabilities any dynamic module
-may ever receive via `dynamic_grantable`:
-
-    dynamic_grantable {
-        c Network.HTTP.get
-        c Database.query
+Package format (u.json):
+    {
+        "name": "my-package",
+        "version": "1.0.0",
+        "description": "What it does",
+        "author": "Name <email>",
+        "license": "MIT",
+        "main": "src/lib.u",
+        "deps": {
+            "crypto": "^1.0.0",
+            "encoding": "^1.0.0"
+        },
+        "scripts": {
+            "test": "u2c test",
+            "build": "u2c build src/main.u -o dist/app"
+        },
+        "keywords": ["http", "server"],
+        "repository": "https://github.com/user/repo"
     }
 
-At load time, the loader extracts the module's requested capabilities and
-checks them against the whitelist. A module requesting a capability NOT in
-dynamic_grantable is rejected — it can never be granted, so loading it
-would be pointless (or an attack).
-
-This module provides:
-    - extract_capabilities(source) → set of requested capabilities
-    - extract_grantable(source)    → set from a dynamic_grantable block
-    - check_load(requested, grantable) → (allowed, rejected_caps)
+Registry: https://registry.ulanguage.org (planned)
+Local cache: ~/.u/packages/
 """
 
-import re
+import json
+import os
+import hashlib
+import tarfile
+import tempfile
+from pathlib import Path
 
 
-# A capability import: `c Network.HTTP.get` or `c Database.query`
-_CAPABILITY_RE = re.compile(r'^\s*c\s+([A-Z][A-Za-z0-9_.]*)\s*$', re.MULTILINE)
-
-# A dynamic_grantable block: dynamic_grantable { ... }
-_GRANTABLE_BLOCK_RE = re.compile(
-    r'dynamic_grantable\s*\{(.*?)\}', re.DOTALL)
+REGISTRY_URL = 'https://registry.ulanguage.org'
+CACHE_DIR = Path.home() / '.u' / 'packages'
 
 
-def extract_capabilities(source: str) -> set:
-    """Extract the set of capabilities a module requests via `c X.Y.Z`."""
-    return set(_CAPABILITY_RE.findall(source))
+def find_project(start=None):
+    """Find u.json walking up from start directory."""
+    d = Path(start or os.getcwd()).resolve()
+    while True:
+        candidate = d / 'u.json'
+        if candidate.exists():
+            return candidate
+        parent = d.parent
+        if parent == d:
+            return None
+        d = parent
 
 
-def extract_grantable(source: str) -> set:
-    """Extract the whitelist from a dynamic_grantable { ... } block."""
-    m = _GRANTABLE_BLOCK_RE.search(source)
-    if not m:
-        return set()
-    block = m.group(1)
-    # Each line inside is `c X.Y.Z`
-    caps = set()
-    for line in block.splitlines():
-        cm = re.match(r'\s*c\s+([A-Z][A-Za-z0-9_.]*)\s*', line)
-        if cm:
-            caps.add(cm.group(1))
-    return caps
+def load_manifest(path):
+    """Load and validate a u.json manifest."""
+    with open(path, encoding='utf-8') as f:
+        manifest = json.load(f)
+    required = ['name', 'version']
+    for field in required:
+        if field not in manifest:
+            raise ValueError(f'u.json missing required field: {field}')
+    return manifest
 
 
-def check_load(requested: set, grantable: set) -> tuple:
-    """Check whether a module's requested capabilities can all be granted.
+def cmd_publish(argv):
+    """Publish a package to the registry."""
+    import argparse
+    parser = argparse.ArgumentParser(prog='u2c publish')
+    parser.add_argument('--dry-run', action='store_true', help='Show what would be published')
+    parser.add_argument('--registry', default=REGISTRY_URL)
+    args = parser.parse_args(argv)
 
-    Returns (allowed, rejected) where allowed is a bool and rejected is the
-    set of capabilities that are NOT in the grantable whitelist.
+    project = find_project()
+    if not project:
+        print('No u.json found. Run `u2c init` first.', file=__import__('sys').stderr)
+        return 1
 
-    A capability is grantable if it (or a prefix namespace) is whitelisted.
-    `c Network.HTTP.get` is allowed if the whitelist contains
-    `Network.HTTP.get` exactly, or a covering prefix `Network.HTTP` or
-    `Network` (a namespace grant covers everything under it).
-    """
-    rejected = set()
-    for cap in requested:
-        if not _is_grantable(cap, grantable):
-            rejected.add(cap)
-    return (len(rejected) == 0, rejected)
+    manifest = load_manifest(project)
+    root = project.parent
+    name = manifest['name']
+    version = manifest['version']
 
+    # Collect files
+    files = _collect_files(root)
+    if not files:
+        print('No .u files found to publish.', file=__import__('sys').stderr)
+        return 1
 
-def _is_grantable(cap: str, grantable: set) -> bool:
-    """A capability is grantable if it's whitelisted exactly or by a covering
-    namespace prefix. `Network.HTTP.get` is covered by `Network` or
-    `Network.HTTP` or `Network.HTTP.get`."""
-    if cap in grantable:
-        return True
-    parts = cap.split('.')
-    for i in range(1, len(parts)):
-        prefix = '.'.join(parts[:i])
-        if prefix in grantable:
-            return True
-    return False
+    # Compute integrity
+    integrity = _compute_integrity(root, files)
 
+    print(f'Package: {name}@{version}')
+    print(f'Files:   {len(files)}')
+    print(f'SHA256:  {integrity}')
 
-# ── Dynamic load enforcement (turn 27) ──────────────────────────────
-#
-# `a o("auth", { c Network.HTTP.get })` is a JIT plugin load requesting a
-# capability set. Two compile-time checks guard it:
-#
-#   1. dynamic_grantable: every requested cap must be in the root module's
-#      dynamic_grantable whitelist, else compile error.
-#   2. non-escalation: a loader can only grant caps it already holds — you
-#      cannot hand out a capability you do not possess.
+    if args.dry_run:
+        print('\nWould publish:')
+        for f in files:
+            print(f'  {f}')
+        return 0
 
-import re as _re
+    # Create tarball
+    tarball = _create_tarball(root, files, name, version)
+    print(f'Tarball: {tarball} ({os.path.getsize(tarball)} bytes)')
 
-# `a o("name", { c Cap.One, c Cap.Two })` — the dynamic load form.
-_DYNAMIC_LOAD_RE = _re.compile(
-    r'a\s+o\s*\(\s*"([^"]+)"\s*,\s*\{([^}]*)\}\s*\)')
+    # TODO: upload to registry
+    print(f'\nRegistry upload not yet implemented.')
+    print(f'Share the tarball directly, or push to a git repository.')
+    print(f'Install from git: u2c install {manifest.get("repository", "https://github.com/...")}`')
 
-
-def extract_dynamic_loads(source: str) -> list:
-    """Find all `a o("name", { c Cap, ... })` dynamic-load sites.
-
-    Returns a list of (module_name, {requested caps}) tuples.
-    """
-    result = []
-    for m in _DYNAMIC_LOAD_RE.finditer(source):
-        name = m.group(1)
-        cap_block = m.group(2)
-        caps = set()
-        for cm in _re.finditer(r'c\s+([A-Z][A-Za-z0-9_.]*)', cap_block):
-            caps.add(cm.group(1))
-        result.append((name, caps))
-    return result
+    return 0
 
 
-def check_dynamic_grantable(source: str) -> list:
-    """Check every dynamic load against the root's dynamic_grantable list.
+def cmd_search(argv):
+    """Search the package registry."""
+    import argparse
+    parser = argparse.ArgumentParser(prog='u2c search')
+    parser.add_argument('query', help='Search term')
+    args = parser.parse_args(argv)
 
-    Returns a list of error strings (empty = all loads are within the
-    whitelist).
-    """
-    errors = []
-    grantable = extract_grantable(source)
-    loads = extract_dynamic_loads(source)
-    for name, caps in loads:
-        allowed, rejected = check_load(caps, grantable)
-        if not allowed:
-            for cap in sorted(rejected):
-                errors.append(
-                    f'dynamic load "{name}" requests capability \'{cap}\' which is '
-                    f'not in dynamic_grantable — the root module must pre-declare '
-                    f'every capability any dynamic module can ever receive '
-                    f'(add `c {cap}` to the dynamic_grantable block, or remove it '
-                    f'from the load)')
-    return errors
+    # TODO: search the registry
+    print(f'Searching for "{args.query}"...')
+    print('Registry not yet available. Browse packages at https://ulanguage.org/packages')
+    return 0
 
 
-def check_non_escalation(loader_caps: set, granted_caps: set) -> list:
-    """A loader can only grant capabilities it already holds. Granting a cap
-    the loader does not possess is escalation → compile error.
+def cmd_add(argv):
+    """Add a dependency to the project."""
+    import argparse
+    parser = argparse.ArgumentParser(prog='u2c add')
+    parser.add_argument('packages', nargs='+', help='Package names to add')
+    args = parser.parse_args(argv)
 
-    Returns a list of error strings.
-    """
-    errors = []
-    for cap in granted_caps:
-        if not _is_grantable(cap, loader_caps):
-            errors.append(
-                f'capability escalation: a loader is granting \'{cap}\' but does '
-                f'not hold it — a loader can only pass on capabilities it already '
-                f'has (non-escalation)')
-    return errors
+    project = find_project()
+    if not project:
+        print('No u.json found.', file=__import__('sys').stderr)
+        return 1
+
+    manifest = load_manifest(project)
+    deps = manifest.setdefault('deps', {})
+
+    for pkg in args.packages:
+        if '@' in pkg:
+            name, version = pkg.rsplit('@', 1)
+        else:
+            name, version = pkg, '*'
+        deps[name] = version
+        print(f'  + {name}@{version}')
+
+    with open(project, 'w', encoding='utf-8') as f:
+        json.dump(manifest, f, indent=2, ensure_ascii=False)
+        f.write('\n')
+
+    print(f'Updated {project}')
+    return 0
+
+
+def _collect_files(root):
+    """Collect publishable files (u.json + *.u + README*)."""
+    files = []
+    for pattern in ['u.json', 'README*', 'LICENSE*', 'CHANGELOG*']:
+        for p in root.glob(pattern):
+            if p.is_file():
+                files.append(str(p.relative_to(root)))
+    for p in sorted(root.rglob('*.u')):
+        rel = str(p.relative_to(root))
+        if not any(skip in rel for skip in ['node_modules', '.git', '__pycache__', 'dist']):
+            files.append(rel)
+    return files
+
+
+def _compute_integrity(root, files):
+    """SHA256 of sorted file contents."""
+    h = hashlib.sha256()
+    for f in sorted(files):
+        path = root / f
+        h.update(path.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def _create_tarball(root, files, name, version):
+    """Create a .tar.gz package."""
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    tarball = CACHE_DIR / f'{name}-{version}.tar.gz'
+    with tarfile.open(tarball, 'w:gz') as tar:
+        for f in files:
+            tar.add(root / f, arcname=f'{name}-{version}/{f}')
+    return str(tarball)

@@ -1,0 +1,11 @@
+{
+  "name": "u-examples",
+  "version": "1.0.0",
+  "description": "Example U programs and tests",
+  "license": "MIT",
+  "main": "hello.u",
+  "scripts": {
+    "test": "u2c test",
+    "build": "u2c build hello.u -o hello"
+  }
+}
