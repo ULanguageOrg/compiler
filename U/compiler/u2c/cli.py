@@ -216,6 +216,12 @@ def main(argv: list=None):
         from . import __version__
         print(f'u2c {__version__}')
         return 0
+    if raw and raw[0] == '--lsp':
+        from .lsp import serve
+        serve(log='--log' in raw)
+        return 0
+    if not raw:
+        return _cmd_launcher()
 
     # Pre-parse +/- flags before argparse
     u_flags, raw = _parse_u_flags(raw)
@@ -1147,3 +1153,124 @@ def _cmd_verify(argv: list):
     result = evaluate(a.binary, policy)
     print(format_evaluation(result))
     return 0 if result['decision'] == 'LOAD' else 2
+
+
+# ---------------------------------------------------------------------------
+# Launcher — opens browser UI when u2c is run with no arguments
+# ---------------------------------------------------------------------------
+
+def _cmd_launcher():
+    """Start a local HTTP server and open the browser with the U IDE."""
+    import http.server
+    import threading
+    import webbrowser
+    import json as _json
+    import tempfile
+    import io
+
+    PORT = 9221
+
+    # Find the launcher HTML (shipped alongside the binary or in integrations/)
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here.parent.parent.parent.parent / 'integrations' / 'web' / 'launcher.html',
+        here.parent.parent / 'integrations' / 'web' / 'launcher.html',
+        here / 'launcher.html',
+    ]
+    launcher_html = None
+    for c in candidates:
+        if c.exists():
+            launcher_html = c.read_text(encoding='utf-8')
+            break
+
+    if launcher_html is None:
+        launcher_html = '''<!DOCTYPE html><html><body style="font-family:sans-serif;padding:40px">
+        <h1>U Compiler</h1><p>Launcher HTML not found. Use <code>u2c --help</code> for CLI usage.</p>
+        </body></html>'''
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass  # quiet
+
+        def do_GET(self):
+            if self.path == '/' or self.path == '/index.html':
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.end_headers()
+                self.wfile.write(launcher_html.encode('utf-8'))
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(length)
+
+            if self.path == '/api/compile':
+                data = _json.loads(body)
+                source = data.get('source', '')
+                result = _compile_source(source)
+                self._json_response(result)
+
+            elif self.path == '/api/transpile':
+                data = _json.loads(body)
+                source = data.get('source', '')
+                lang = data.get('language', 'javascript')
+                result = _transpile_source(source, lang)
+                self._json_response(result)
+
+            else:
+                self.send_error(404)
+
+        def _json_response(self, obj):
+            body = _json.dumps(obj).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    def _compile_source(source):
+        """Compile U source to C using the compiler."""
+        try:
+            with tempfile.NamedTemporaryFile(suffix='.u', mode='w', delete=False, encoding='utf-8') as f:
+                f.write(source)
+                tmp_path = f.name
+            old_stdout = sys.stdout
+            sys.stdout = capture = io.StringIO()
+            try:
+                result = main([tmp_path])
+                output = capture.getvalue()
+            finally:
+                sys.stdout = old_stdout
+                os.unlink(tmp_path)
+            if result != 0:
+                return {'error': output or 'Compilation failed'}
+            return {'output': output}
+        except Exception as exc:
+            return {'error': str(exc)}
+
+    def _transpile_source(source, lang):
+        """Transpile JS/TS/PHP/Python to U (placeholder)."""
+        return {'output': f'// Transpilation from {lang} not yet wired up in the launcher.\n'
+                          f'// Use the CLI: u2c transpile --from {lang} input.{lang}\n\n'
+                          f'// Source ({len(source)} chars received)'}
+
+    try:
+        server = http.server.HTTPServer(('127.0.0.1', PORT), Handler)
+    except OSError:
+        # Port in use — try next
+        PORT += 1
+        server = http.server.HTTPServer(('127.0.0.1', PORT), Handler)
+
+    url = f'http://127.0.0.1:{PORT}'
+    print(f'U Compiler — listening on {url}')
+    print('Opening browser...')
+    print('Press Ctrl+C to stop.\n')
+
+    threading.Thread(target=lambda: webbrowser.open(url), daemon=True).start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print('\nStopped.')
+    return 0
