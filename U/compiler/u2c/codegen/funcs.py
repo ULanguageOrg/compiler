@@ -287,14 +287,25 @@ class FuncCodegen:
                 _expr = render(_tmpl, 'self', [p for p, _ in sig.params])
                 em.line(f'return {_expr};' if _ret else f'{_expr};')
             elif _body_is_stub(body):
-                # An unbound `...`. It used to fall through emit_block, which
-                # emitted NOTHING -- so the function returned whatever was in
-                # the return register and every caller silently trusted it.
-                # 224 of the stdlib's 623 functions are in this state. A
-                # plausible zero is the worst possible answer; fail loudly.
-                _qn = (f'{owner_class}.{getattr(sig, "name", "?")}'
-                       if owner_class else getattr(sig, 'name', '?'))
-                em.line(f'u_throw_not_implemented("{_qn}");')
+                # An unbound `...`. For px_ functions (the selfhost word
+                # machine's foreign primitives), delegate to the C
+                # implementation in px_runtime.h. For everything else,
+                # fail loudly so silent zero-returns don't mask bugs.
+                _fname = getattr(sig, 'name', '?')
+                if _fname.startswith('px_'):
+                    # Foreign function: call the C implementation directly
+                    _c_name = _fname  # C name matches U name for px_ funcs
+                    _c_params = [p for p, _ in sig.params]
+                    _c_args = ', '.join(_c_params)
+                    _has_ret = ret_c and ret_c != 'void'
+                    if _has_ret:
+                        em.line(f'return ({ret_c}){_c_name}({_c_args});')
+                    else:
+                        em.line(f'{_c_name}({_c_args});')
+                else:
+                    _qn = (f'{owner_class}.{_fname}'
+                           if owner_class else _fname)
+                    em.line(f'u_throw_not_implemented("{_qn}");')
             else:
                 # Pre-declare _tern* variables at function scope so they're
                 # accessible after guard blocks that declare them.

@@ -4056,7 +4056,7 @@ class Linter(DeclChecksMixin):
             self.err(node,'opaque JSON values have no exposed fields or method references')
             return
         if obj_type and obj_type.has('+N') and not node.optional:
-            if not TRANSPILED_MODE:
+            if not TRANSPILED_MODE and obj_type.base != 'Tree':
                 self.err(node, f"Accessing '.{node.attr}' on +N value without a null check — guard with `x != none ?` first")
         # a f semantics (spec, corrected): `a f` means the method accepts a
         # still-pending (+A) receiver — t stays as a future in the body, just
@@ -6422,7 +6422,8 @@ class Linter(DeclChecksMixin):
         if atype.base == 'none':
             if ptype.has('+N'):
                 return True, '', False
-            if TRANSPILED_MODE:
+            # Tree is implicitly nullable — none is always a valid Tree value
+            if p_base == 'Tree' or TRANSPILED_MODE:
                 return True, "", False
             return False, f"cannot assign none to non-nullable '{pname}'", False
 
@@ -6484,25 +6485,33 @@ class Linter(DeclChecksMixin):
 
         exact = (a_base == p_base)
 
-        # Tree is a box — scalars (S, I, L, R64) have Tree constructors
-        # that implicitly box them, so S → Tree is allowed (Tree("hello")
-        # works). Other types still need an explicit Tree() wrap.
-        _TREE_CONSTRUCTIBLE = ('S', 'I', 'L', 'R64', 'R', 'B', 'Q',
-                               'Literal', 'Identifier', 'BinOp', 'Call',
-                               'Assignment', 'FuncDecl', 'Return',
-                               'Ternary', 'NullCoalesce', 'ExprStmt',
-                               'Lambda', 'Member', 'VarDecl', 'Guard',
-                               'ModType', 'FuncSig', 'Token', 'Emitter',
-                               'Linter', 'Node', 'Error', 'Wield',
-                               'Range', 'Spread', 'MapLiteral',
-                               'ListDestructure', 'Destructure',
-                               'ErrorHandler', 'Patch', 'AsyncCall')
+        # Tree is U's universal dynamic type — the runtime-dispatch opt-in.
+        # Any concrete type boxes into Tree (upcast), and Tree unboxes to any
+        # concrete type (downcast, checked at runtime by the tag).  This is
+        # the same tradeoff as C++ vptr: you lose compile-time knowledge of
+        # the contents, the tagged union gives you correct dispatch, the cost
+        # is one indirection per access.  Code that uses concrete types is
+        # unchanged; Tree at a boundary is the explicit marking that "this
+        # value is dynamically typed."
+        #
+        # concrete → Tree: implicit boxing (upcast)
         if p_base == 'Tree' and a_base not in ('Tree', '?', 'auto', 'unknown'):
-            if a_base in _TREE_CONSTRUCTIBLE or a_base.startswith('[') or a_base.startswith('{'):
-                # Implicit boxing — Tree(x) constructor exists for this type
-                return True, None, False
-            return False, (f"'{pname}' expects Tree, got {a_base} — "
-                           f"wrap explicitly: Tree({pname})"), False
+            return True, None, False
+        # Tree → concrete: implicit unboxing (downcast, runtime-checked)
+        if a_base == 'Tree' and p_base not in ('Tree', '?', 'auto', 'unknown'):
+            return True, None, False
+        # [Tree] → [X] and [X] → [Tree]: element-level boxing/unboxing
+        if (p_base.startswith('[') and a_base.startswith('[')
+                and (p_base[1:-1].strip() == 'Tree' or a_base[1:-1].strip() == 'Tree')):
+            return True, None, False
+        # {S:Tree} → {S:X} and {S:X} → {S:Tree}: value-level boxing/unboxing
+        if (p_base.startswith('{') and a_base.startswith('{')
+                and (':' in p_base and ':' in a_base)):
+            p_kv = p_base[1:-1].split(':', 1)
+            a_kv = a_base[1:-1].split(':', 1)
+            if len(p_kv) == 2 and len(a_kv) == 2:
+                if p_kv[1].strip() == 'Tree' or a_kv[1].strip() == 'Tree':
+                    return True, None, False
         if (p_base.startswith('[') and p_base.endswith(']')
                 and a_base.startswith('[') and a_base.endswith(']')):
             p_inner = p_base[1:-1]
@@ -6588,6 +6597,11 @@ class Linter(DeclChecksMixin):
                                     f"— the callee may mutate the shared object"), exact
 
         if not ptype.has('+N') and atype.has('+N') and TRANSPILED_MODE:
+            return True, '', exact
+        # Tree is implicitly nullable — it's the dynamic type, Python
+        # variables can always be None. When Tree is on either side,
+        # nullable mismatches are allowed.
+        if not ptype.has('+N') and atype.has('+N') and (a_base == 'Tree' or p_base == 'Tree'):
             return True, '', exact
         if not ptype.has('+N') and atype.has('+N'):
             return False, (f"cannot pass a possibly-none value to non-null parameter '{pname}' "
