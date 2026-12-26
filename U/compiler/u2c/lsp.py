@@ -1,8 +1,8 @@
 """LSP server for U — wraps the linter over JSON-RPC stdio.
 
 Usage:
-    u2c --lsp          # start the language server
-    u2c --lsp --log    # with diagnostic logging to stderr
+    u --lsp          # start the language server
+    u --lsp --log    # with diagnostic logging to stderr
 
 Speaks Language Server Protocol 3.17 over stdin/stdout.
 
@@ -111,7 +111,7 @@ def _lint_document(uri, text):
                         'end': {'line': max(0, line), 'character': end_col},
                     },
                     'severity': severity,
-                    'source': 'u2c',
+                    'source': 'u',
                     'message': str(diag.message) if hasattr(diag, 'message') else str(diag),
                 })
         except Exception as parse_err:
@@ -123,7 +123,7 @@ def _lint_document(uri, text):
                     'end': {'line': max(0, line), 'character': 80},
                 },
                 'severity': 1,
-                'source': 'u2c',
+                'source': 'u',
                 'message': str(parse_err),
             })
 
@@ -210,7 +210,7 @@ def _handle_initialize(params):
             },
         },
         'serverInfo': {
-            'name': 'u2c',
+            'name': 'u',
             'version': '2.0.0',
         },
     }
@@ -374,7 +374,7 @@ def serve(log=False):
     global _log
     _log = log
     if _log:
-        print('u2c LSP server starting', file=sys.stderr)
+        print('u LSP server starting', file=sys.stderr)
 
     while True:
         msg = _read_message(sys.stdin.buffer)

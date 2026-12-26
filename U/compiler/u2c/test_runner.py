@@ -1,15 +1,15 @@
-"""u2c test — run .test.u files in a project.
+"""u test — run .test.u files in a project.
 
 A test file is any .u file whose name ends with .test.u or lives in a
 tests/ directory. Each test file is a standalone program with a main()
 that returns 0 on success.
 
 Usage:
-    u2c test                    # run all tests in the project
-    u2c test tests/math.test.u  # run a specific test
-    u2c test --filter pattern   # run tests matching a pattern
-    u2c test --watch            # re-run on file changes
-    u2c test --lint-only        # just lint, don't compile/run
+    u test                    # run all tests in the project
+    u test tests/math.test.u  # run a specific test
+    u test --filter pattern   # run tests matching a pattern
+    u test --watch            # re-run on file changes
+    u test --lint-only        # just lint, don't compile/run
 
 Test file conventions:
     f main(args: [S]) -> I
@@ -110,9 +110,9 @@ def run_test(test_path, u2c_path, runtime_dir, cc='cc', lint_only=False, verbose
 
 
 def cmd_test(argv):
-    """Entry point for `u2c test`."""
+    """Entry point for `u test`."""
     import argparse
-    parser = argparse.ArgumentParser(prog='u2c test', description='Run U tests')
+    parser = argparse.ArgumentParser(prog='u test', description='Run U tests')
     parser.add_argument('files', nargs='*', help='Specific test files (default: all)')
     parser.add_argument('--filter', '-f', default=None, help='Filter tests by pattern')
     parser.add_argument('--lint-only', action='store_true', help='Lint only, skip compile/run')

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-u2c.cli — command-line entry point.
+u.cli — command-line entry point.
 
 Usage:
-    python -m u2c input.u -o output.c
-    python -m u2c input.u              # writes to stdout
-    python -m u2c input.u --check      # lint only, no C output
+    u input.u -o output.c
+    u input.u              # writes to stdout
+    u input.u --check      # lint only, no C output
 """
 
 import argparse
@@ -19,7 +19,7 @@ from .linter import lint, TRANSPILED_MODE, format_results
 
 
 def cmd_config(argv: list):
-    """u2c config check — verify config bindings, the lockfile, and .local.
+    """u config check — verify config bindings, the lockfile, and .local.
 
     Three jobs, deliberately separated by which layers each may read:
       * resolve every Config[T]`path` binding against the CHECKED-IN layers
@@ -29,7 +29,7 @@ def cmd_config(argv: list):
         looks at secrets at all
     """
     import argparse as _ap, os as _os, glob as _glob
-    p = _ap.ArgumentParser(prog='u2c config', description='Config operations')
+    p = _ap.ArgumentParser(prog='u config', description='Config operations')
     sub = p.add_subparsers(dest='cmd')
     chk = sub.add_parser('check', help='Check bindings, lockfile and .local')
     chk.add_argument('--write-lock', action='store_true',
@@ -102,7 +102,7 @@ def cmd_config(argv: list):
         if args.write_lock:
             print("\nwrote " + write_lockfile(root, resolved))
         else:
-            print("\nrun `u2c config check --write-lock` to record this, and commit the result")
+            print("\nrun `u config check --write-lock` to record this, and commit the result")
             rc = 1
     else:
         print("\nlockfile up to date")
@@ -132,8 +132,8 @@ def cmd_config(argv: list):
 #   +v  verbose — print compilation stages to stderr
 #   -v  quiet (default)
 #   +E  preprocess only — resolve imports, dump combined U source
-#   +O  enable u2c-level optimizations (dead code, inlining)
-#   -O  no u2c optimization (default — let gcc handle it)
+#   +O  enable u-level optimizations (dead code, inlining)
+#   -O  no u optimization (default — let gcc handle it)
 # Defaults: +c +w -g -v -O (caps on, warnings on, rest off)
 
 _U_FLAG_DEFAULTS = {
@@ -142,7 +142,7 @@ _U_FLAG_DEFAULTS = {
     'g': False,  # debug source maps
     'v': False,  # verbose
     'E': False,  # preprocess-only
-    'O': False,  # u2c optimization
+    'O': False,  # u optimization
 }
 
 def _parse_u_flags(argv: list):
@@ -206,6 +206,11 @@ def main(argv: list=None):
     if raw and raw[0] == 'add':
         from .registry import cmd_add
         return cmd_add(raw[1:])
+    if raw and raw[0] == 'install':
+        from .registry import cmd_install
+        return cmd_install(raw[1:])
+    if raw and raw[0] == 'transpile':
+        return _cmd_transpile(raw[1:])
     if raw and raw[0] == 'config':
         return cmd_config(raw[1:])
     if raw and raw[0] == 'schema':
@@ -226,7 +231,7 @@ def main(argv: list=None):
         return _cmd_verify(raw[1:])
     if raw and raw[0] in ('--version', '-V', 'version'):
         from . import __version__
-        print(f'u2c {__version__}')
+        print(f'u {__version__}')
         return 0
     if raw and raw[0] == '--lsp':
         from .lsp import serve
@@ -239,7 +244,7 @@ def main(argv: list=None):
     u_flags, raw = _parse_u_flags(raw)
 
     parser = argparse.ArgumentParser(
-        prog='u2c',
+        prog='u',
         description='Transpile U source to C.',
         epilog='U-style flags (before or after arguments):\n'
                '  +c / -c   capability checking on/off (default: +c)\n'
@@ -247,13 +252,13 @@ def main(argv: list=None):
                '  +g / -g   debug source maps on/off (default: -g)\n'
                '  +v / -v   verbose output on/off (default: -v)\n'
                '  +E        preprocess only — resolve imports, dump combined U\n'
-               '  +O / -O   u2c-level optimization on/off (default: -O)\n'
+               '  +O / -O   u-level optimization on/off (default: -O)\n'
                '\n'
                'Examples:\n'
-               '  u2c input.u -o out.c          # transpile with defaults (+c +w)\n'
-               '  u2c -c input.u -o out.c       # transpile without cap checking\n'
-               '  u2c +g +v input.u --check     # lint with debug maps, verbose\n'
-               '  u2c +E input.u -o combined.u  # preprocess only\n',
+               '  u input.u -o out.c          # transpile with defaults (+c +w)\n'
+               '  u -c input.u -o out.c       # transpile without cap checking\n'
+               '  u +g +v input.u --check     # lint with debug maps, verbose\n'
+               '  u +E input.u -o combined.u  # preprocess only\n',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('input', help='Path to a .u source file, or "init" to create a project')
     parser.add_argument('-o', '--output', help='Output .c file (default: stdout)')
@@ -311,7 +316,7 @@ def main(argv: list=None):
 
     if args.verbose:
         import sys as _sys2
-        print(f'u2c: flags: caps={"on" if not args.no_caps else "off"} '
+        print(f'u: flags: caps={"on" if not args.no_caps else "off"} '
               f'warn={"on" if not args.no_warn else "off"} '
               f'debug={"on" if args.debug_maps else "off"} '
               f'optimize={"on" if args.u_optimize else "off"}',
@@ -338,7 +343,7 @@ def main(argv: list=None):
             if args.output:
                 Path(args.output).write_text(combined)
                 if args.verbose:
-                    print(f'u2c: preprocessed → {args.output}', file=sys.stderr)
+                    print(f'u: preprocessed → {args.output}', file=sys.stderr)
             else:
                 print(combined)
         except Exception as e:
@@ -617,7 +622,7 @@ def main(argv: list=None):
 #   schema.json          ← checked in  local.sample/        ← VISIBLE
 #   src/classes/<Module>/…             src/handlers/<Module>/…
 #   src/templates/<Module>/…           src/text/<Module>/<lang>.json
-#   src/scripts/<Module>/…             dist/                ← u2c writes here
+#   src/scripts/<Module>/…             dist/                ← u writes here
 #   web/   files/<Module>/   plugins/   tests/<Module>/
 #
 # The path IS the dotted name: src/classes/Database/Row.u → Database.Row
@@ -639,7 +644,7 @@ _LAYOUT_DIRS = [
 ]
 
 _GITIGNORE = """\
-# U project — generated by u2c init
+# U project — generated by u init
 dist/
 .local/
 *.o
@@ -671,16 +676,16 @@ _LOCAL_SAMPLE = """\
 _MAIN_U = """\
 // src/classes/App/Main.u — your project's entry point.
 //
-// Compile:  u2c src/classes/App/Main.u -o main.c
+// Compile:  u src/classes/App/Main.u -o main.c
 // The `run` function becomes `u_run` in the generated C; wrap it with a
-// C main() to get a binary (or use `u2c build`, which does this for you).
+// C main() to get a binary (or use `u build`, which does this for you).
 
 f run() -> I
 	log("Hello from U!")
 	r => 0
 """
 
-# ── Example programs (u2c init --example <name>) ────────────────────
+# ── Example programs (u init --example <name>) ────────────────────
 # Each is verified to compile and run.
 _EXAMPLE_HELLO = """\
 // examples/hello — the smallest complete U program.
@@ -744,7 +749,7 @@ _EXAMPLES = {
 
 
 def _cmd_build(argv: list):
-    """u2c build <file.u> [-o <exe>] — type-check, emit C, and compile to a
+    """u build <file.u> [-o <exe>] — type-check, emit C, and compile to a
     native binary in one step.
 
     This is the "five minutes from zero to a running program" path. It emits the
@@ -756,7 +761,7 @@ def _cmd_build(argv: list):
     import subprocess
     import tempfile
 
-    p = argparse.ArgumentParser(prog='u2c build',
+    p = argparse.ArgumentParser(prog='u build',
                                 description='Compile a .u file to a native executable.')
     p.add_argument('input', help='Path to the .u entry file')
     p.add_argument('-o', '--output', help='Output executable (default: <input> without .u)')
@@ -786,7 +791,7 @@ def _cmd_build(argv: list):
     if cc is None:
         print('error: no C compiler found (looked for $CC, cc, gcc, clang).\n'
               '       Install one, or pass --cc <path>. You can still emit C with:\n'
-              f'         u2c {src_path} -o out.c', file=sys.stderr)
+              f'         u {src_path} -o out.c', file=sys.stderr)
         return 1
 
     # Type-check + emit C (reuse the same project resolution as the main path).
@@ -809,7 +814,7 @@ def _cmd_build(argv: list):
     # add one if the program defines `run` and doesn't already have a C main.
     if 'u_run(void)' in c_source and '\nint main(' not in c_source:
         c_source += (
-            '\n\n/* entry-point wrapper emitted by `u2c build` */\n'
+            '\n\n/* entry-point wrapper emitted by `u build` */\n'
             'int main(void) { return (int)u_run(); }\n'
         )
 
@@ -817,7 +822,7 @@ def _cmd_build(argv: list):
     runtime_src = Path(__file__).parent / 'runtime' / 'u_runtime.h'
 
     # Compile in a temp dir (or beside the output if --keep-c).
-    workdir = out_exe.parent if args.keep_c else Path(tempfile.mkdtemp(prefix='u2c-build-'))
+    workdir = out_exe.parent if args.keep_c else Path(tempfile.mkdtemp(prefix='u-build-'))
     try:
         c_file = (out_exe.parent / (out_exe.name + '.c')) if args.keep_c else (workdir / 'main.c')
         c_file.write_text(c_source)
@@ -852,14 +857,14 @@ def _cmd_build(argv: list):
 
 
 def _cmd_migrate(argv: list):
-    """u2c migrate — discover and run pending migrations.
+    """u migrate — discover and run pending migrations.
 
     Reads src/scripts/<Module>/<version>__<connection>.<dbms>.sql,
     checks which have already run (via _migrations table or --dry-run),
     and executes pending ones in version order.
     """
     import argparse as _ap
-    p = _ap.ArgumentParser(prog='u2c migrate', description='Run database migrations')
+    p = _ap.ArgumentParser(prog='u migrate', description='Run database migrations')
     p.add_argument('--scripts', default='src/scripts',
                    help='Path to scripts directory (default: src/scripts)')
     p.add_argument('--dry-run', action='store_true',
@@ -907,13 +912,13 @@ def _cmd_migrate(argv: list):
 
 
 def _cmd_schema(argv: list):
-    """u2c schema pull — generate Base classes from schema.json.
+    """u schema pull — generate Base classes from schema.json.
 
     Reads schema/schema.json (or the path given by --schema),
     generates src/classes/Base/<Module>/<Class>.u for each table.
     """
     import argparse as _ap
-    p = _ap.ArgumentParser(prog='u2c schema', description='Schema operations')
+    p = _ap.ArgumentParser(prog='u schema', description='Schema operations')
     sub = p.add_subparsers(dest='cmd')
 
     pull_p = sub.add_parser('pull', help='Generate Base classes from schema.json')
@@ -963,8 +968,8 @@ def _cmd_schema(argv: list):
 def _cmd_init(argv: list=None):
     """Create the U project layout in the current directory.
 
-    u2c init                → scaffold with a default App/Main.u
-    u2c init --example fib  → scaffold with the named example as Main.u
+    u init                → scaffold with a default App/Main.u
+    u init --example fib  → scaffold with the named example as Main.u
     """
     import os
     argv = argv or []
@@ -977,7 +982,7 @@ def _cmd_init(argv: list=None):
         if i + 1 < len(argv):
             example = argv[i + 1]
             if example not in _EXAMPLES:
-                print(f"u2c init: unknown example '{example}'. "
+                print(f"u init: unknown example '{example}'. "
                       f"Available: {', '.join(sorted(_EXAMPLES))}", file=sys.stderr)
                 return 1
 
@@ -1018,12 +1023,12 @@ def _cmd_init(argv: list=None):
         created.append('local.sample/app.json')
 
     if created:
-        print(f'u2c init: created {len(created)} items:')
+        print(f'u init: created {len(created)} items:')
         for c in created:
             print(f'  {c}')
-        print('\nNext: u2c build && ./dist/app')
+        print('\nNext: u build && ./dist/app')
     else:
-        print('u2c init: project layout already exists')
+        print('u init: project layout already exists')
     return 0
 
 
@@ -1032,10 +1037,10 @@ if __name__ == '__main__':
 
 
 def _cmd_inspect(argv: list):
-    """u2c inspect <binary-or-source> — show .u_meta from a compiled binary
+    """u inspect <binary-or-source> — show .u_meta from a compiled binary
     or extract metadata from U source."""
     if not argv:
-        print('Usage: u2c inspect <file.u | binary>', file=sys.stderr)
+        print('Usage: u inspect <file.u | binary>', file=sys.stderr)
         return 1
 
     path = argv[0]
@@ -1064,9 +1069,9 @@ def _cmd_inspect(argv: list):
 
 
 def _cmd_manifest(argv: list):
-    """u2c manifest <file.u | binary> — output .u_meta as JSON."""
+    """u manifest <file.u | binary> — output .u_meta as JSON."""
     if not argv:
-        print('Usage: u2c manifest <file.u | binary>', file=sys.stderr)
+        print('Usage: u manifest <file.u | binary>', file=sys.stderr)
         return 1
 
     path = argv[0]
@@ -1101,11 +1106,11 @@ def _cmd_manifest(argv: list):
 
 
 def _cmd_keygen(argv: list):
-    """u2c keygen <name> — write <name>.key (private) and print the key id."""
+    """u keygen <name> — write <name>.key (private) and print the key id."""
     import os as _os
     from .signing import generate_key
     if not argv:
-        print('Usage: u2c keygen <name>', file=sys.stderr); return 1
+        print('Usage: u keygen <name>', file=sys.stderr); return 1
     pem, key_id = generate_key()
     with open(f'{argv[0]}.key', 'wb') as f:
         f.write(pem)
@@ -1125,10 +1130,10 @@ def _key_id_from_pem(pem: str):
 
 
 def _cmd_endorse(argv: list):
-    """u2c endorse <binary> --key <k.key> [--grant a,b] [--note "..."]"""
+    """u endorse <binary> --key <k.key> [--grant a,b] [--note "..."]"""
     import argparse as _ap, json as _json
     from .signing import endorse, attach_endorsement, read_section, META_SECTION
-    p = _ap.ArgumentParser(prog='u2c endorse')
+    p = _ap.ArgumentParser(prog='u endorse')
     p.add_argument('binary')
     p.add_argument('--key', required=True)
     p.add_argument('--key-id')
@@ -1154,10 +1159,10 @@ def _cmd_endorse(argv: list):
 
 
 def _cmd_verify(argv: list):
-    """u2c verify <binary> [--policy p.json]"""
+    """u verify <binary> [--policy p.json]"""
     import argparse as _ap, json as _json
     from .signing import evaluate, format_evaluation, DEFAULT_POLICY
-    p = _ap.ArgumentParser(prog='u2c verify')
+    p = _ap.ArgumentParser(prog='u verify')
     p.add_argument('binary')
     p.add_argument('--policy')
     a = p.parse_args(argv)
@@ -1168,7 +1173,148 @@ def _cmd_verify(argv: list):
 
 
 # ---------------------------------------------------------------------------
-# Launcher — opens browser UI when u2c is run with no arguments
+# ---------------------------------------------------------------------------
+# Transpile — convert JS/TS/PHP/Python to U
+# ---------------------------------------------------------------------------
+
+def _cmd_transpile(argv):
+    """Transpile source code from another language to U."""
+    import argparse
+    parser = argparse.ArgumentParser(prog='u transpile')
+    parser.add_argument('input', help='Source file to transpile')
+    parser.add_argument('-o', '--output', help='Output .u file (default: stdout)')
+    parser.add_argument('--from', dest='lang', default=None,
+                        help='Source language (js, ts, php, python). Auto-detected from extension.')
+    args = parser.parse_args(argv)
+
+    # Auto-detect language from extension
+    lang = args.lang
+    if not lang:
+        ext = Path(args.input).suffix.lower()
+        lang = {'.js': 'javascript', '.ts': 'typescript', '.mjs': 'javascript',
+                '.php': 'php', '.py': 'python'}.get(ext)
+        if not lang:
+            print(f'Cannot detect language from extension "{ext}". Use --from.', file=sys.stderr)
+            return 1
+
+    source = Path(args.input).read_text(encoding='utf-8')
+    result = transpile_source(source, lang)
+
+    if result.get('error'):
+        print(result['error'], file=sys.stderr)
+        return 1
+
+    output = result['output']
+    if args.output:
+        Path(args.output).write_text(output, encoding='utf-8')
+        print(f'Wrote {args.output}', file=sys.stderr)
+    else:
+        print(output)
+    return 0
+
+
+def transpile_source(source, lang):
+    """Transpile source code to U. Returns {'output': str} or {'error': str}."""
+    lang = lang.lower()
+    if lang in ('php',):
+        return _transpile_php(source)
+    if lang in ('python', 'py'):
+        return _transpile_python(source)
+    if lang in ('javascript', 'js', 'typescript', 'ts'):
+        return _transpile_js(source, lang)
+    return {'error': f'Unsupported language: {lang}'}
+
+
+def _transpile_php(source):
+    """Transpile PHP to U using php2u.py."""
+    try:
+        here = Path(__file__).parent
+        php2u = here / 'php2u.py'
+        if not php2u.exists():
+            # Try webserver tools
+            php2u = here.parent.parent.parent.parent / 'webserver' / 'tools' / 'php2u.py'
+        if php2u.exists():
+            import importlib.util
+            spec = importlib.util.spec_from_file_location('php2u', str(php2u))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            if hasattr(mod, 'convert_file'):
+                result = mod.convert_file(source)
+                return {'output': result}
+            elif hasattr(mod, 'transpile'):
+                result = mod.transpile(source)
+                return {'output': result}
+        return {'error': 'PHP transpiler not found. Install webserver/tools/php2u.py'}
+    except Exception as exc:
+        return {'error': f'PHP transpilation failed: {exc}'}
+
+
+def _transpile_python(source):
+    """Transpile Python to U using py2u.py."""
+    try:
+        here = Path(__file__).parent
+        py2u = here.parent.parent / 'tools' / 'py2u.py'
+        if not py2u.exists():
+            py2u = here.parent.parent.parent.parent / 'webserver' / 'tools' / 'py2u.py'
+        if py2u.exists():
+            import importlib.util
+            spec = importlib.util.spec_from_file_location('py2u', str(py2u))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            if hasattr(mod, 'convert_file'):
+                result = mod.convert_file(source)
+                return {'output': result}
+        return {'error': 'Python transpiler not found.'}
+    except Exception as exc:
+        return {'error': f'Python transpilation failed: {exc}'}
+
+
+def _transpile_js(source, lang):
+    """Transpile JavaScript/TypeScript to U — basic structural conversion."""
+    lines = []
+    lines.append(f'// Transpiled from {lang}')
+    lines.append('')
+
+    # Basic structural conversion — not a full parser,
+    # but handles common patterns
+    for line in source.split('\n'):
+        stripped = line.strip()
+        if not stripped or stripped.startswith('//'):
+            lines.append(line)
+            continue
+        # import → o
+        if stripped.startswith('import '):
+            lines.append(line.replace('import ', 'o ').rstrip(';'))
+        # const/let/var assignment
+        elif any(stripped.startswith(kw + ' ') for kw in ('const', 'let', 'var')):
+            rest = stripped.split(' ', 1)[1].rstrip(';')
+            lines.append('\t' * (len(line) - len(line.lstrip())) + rest)
+        # function → f
+        elif stripped.startswith('function '):
+            name_rest = stripped[9:].rstrip('{').strip()
+            paren = name_rest.index('(') if '(' in name_rest else len(name_rest)
+            name = name_rest[:paren]
+            params = name_rest[paren:]
+            lines.append(f'f {name}{params} -> Tree')
+        # arrow functions
+        elif '=>' in stripped and not stripped.startswith('r '):
+            lines.append(line.rstrip(';'))
+        # console.log → log
+        elif 'console.log' in stripped:
+            lines.append(line.replace('console.log', 'log').rstrip(';'))
+        # return → r =>
+        elif stripped.startswith('return '):
+            val = stripped[7:].rstrip(';')
+            indent = '\t' * (len(line) - len(line.lstrip()))
+            lines.append(f'{indent}r => {val}')
+        else:
+            lines.append(line.rstrip(';'))
+
+    return {'output': '\n'.join(lines)}
+
+
+# ---------------------------------------------------------------------------
+# Launcher — opens browser UI when u is run with no arguments
 # ---------------------------------------------------------------------------
 
 def _cmd_launcher():
@@ -1197,7 +1343,7 @@ def _cmd_launcher():
 
     if launcher_html is None:
         launcher_html = '''<!DOCTYPE html><html><body style="font-family:sans-serif;padding:40px">
-        <h1>U Compiler</h1><p>Launcher HTML not found. Use <code>u2c --help</code> for CLI usage.</p>
+        <h1>U Compiler</h1><p>Launcher HTML not found. Use <code>u --help</code> for CLI usage.</p>
         </body></html>'''
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -1262,10 +1408,8 @@ def _cmd_launcher():
             return {'error': str(exc)}
 
     def _transpile_source(source, lang):
-        """Transpile JS/TS/PHP/Python to U (placeholder)."""
-        return {'output': f'// Transpilation from {lang} not yet wired up in the launcher.\n'
-                          f'// Use the CLI: u2c transpile --from {lang} input.{lang}\n\n'
-                          f'// Source ({len(source)} chars received)'}
+        """Transpile JS/TS/PHP/Python to U using the real transpilers."""
+        return transpile_source(source, lang)
 
     try:
         server = http.server.HTTPServer(('127.0.0.1', PORT), Handler)
