@@ -211,6 +211,15 @@ def main(argv: list=None):
         return cmd_install(raw[1:])
     if raw and raw[0] == 'transpile':
         return _cmd_transpile(raw[1:])
+    if raw and raw[0] == 'analyze':
+        from .analyze import cmd_analyze
+        return cmd_analyze(raw[1:])
+    if raw and raw[0] == 'patch':
+        from .analyze import cmd_patch
+        return cmd_patch(raw[1:])
+    if raw and raw[0] == 'generate':
+        from .analyze import cmd_generate
+        return cmd_generate(raw[1:])
     if raw and raw[0] == 'config':
         return cmd_config(raw[1:])
     if raw and raw[0] == 'schema':
