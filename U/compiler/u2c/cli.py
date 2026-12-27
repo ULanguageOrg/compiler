@@ -1270,45 +1270,240 @@ def _transpile_python(source):
 
 
 def _transpile_js(source, lang):
-    """Transpile JavaScript/TypeScript to U — basic structural conversion."""
+    """Transpile JavaScript/TypeScript to U — structural conversion with stdlib mapping.
+
+    Maps JS/TS standard library calls to U stdlib equivalents so that
+    transpiled code gets U's performance optimizations (parallel JSON,
+    rope strings, SIMD maps, arena allocation) automatically.
+    """
+    # ── Standard library mappings ──────────────────────────────────
+    # JS/TS call → U equivalent
+    _CALL_MAP = {
+        # JSON — maps to U's parallel JSON (stdlib/Formats/JSON.u)
+        'JSON.stringify':   'JSON.encode',
+        'JSON.parse':       'JSON.decode',
+        # Console
+        'console.log':      'log',
+        'console.error':    'log',
+        'console.warn':     'log',
+        # Math
+        'Math.floor':       'Math.floor',
+        'Math.ceil':        'Math.ceil',
+        'Math.round':       'Math.round',
+        'Math.abs':         'Math.abs',
+        'Math.min':         'Math.min',
+        'Math.max':         'Math.max',
+        'Math.random':      'Math.random',
+        'Math.sqrt':        'Math.sqrt',
+        'Math.pow':         'Math.pow',
+        # Timing
+        'setTimeout':       'Timer.after',
+        'setInterval':      'Timer.every',
+        # Promise → async
+        'Promise.all':      'Async.all',
+        'Promise.resolve':  'Async.resolve',
+    }
+
+    # Method mappings: .method() → .u_method()
+    _METHOD_MAP = {
+        # Array methods → U list methods
+        '.push(':       '.append(',
+        '.pop()':       '.pop()',
+        '.shift()':     '.shift()',
+        '.unshift(':    '.prepend(',
+        '.indexOf(':    '.index(',
+        '.includes(':   '.has(',
+        '.slice(':      '.slice(',
+        '.splice(':     '.splice(',
+        '.join(':       '.join(',
+        '.map(':        '.map(',
+        '.filter(':     '.filter(',
+        '.reduce(':     '.reduce(',
+        '.forEach(':    '.on(',
+        '.find(':       '.find(',
+        '.some(':       '.any(',
+        '.every(':      '.all(',
+        '.sort(':       '.sort(',
+        '.reverse()':   '.reverse()',
+        '.flat(':       '.flatten(',
+        '.flatMap(':    '.flat_map(',
+        '.length':      '.len',
+        # String methods
+        '.trim()':      '.trim()',
+        '.trimStart()': '.trim_start()',
+        '.trimEnd()':   '.trim_end()',
+        '.toLowerCase()': '.lower()',
+        '.toUpperCase()': '.upper()',
+        '.startsWith(': '.starts_with(',
+        '.endsWith(':   '.ends_with(',
+        '.replace(':    '.replace(',
+        '.replaceAll(': '.replace_all(',
+        '.split(':      '.split(',
+        '.substring(':  '.slice(',
+        '.charAt(':     '.char_at(',
+        '.charCodeAt(': '.char_code(',
+        '.padStart(':   '.pad_start(',
+        '.padEnd(':     '.pad_end(',
+        '.repeat(':     '.repeat(',
+        # Object
+        'Object.keys(': 'Tree.keys(',
+        'Object.values(': 'Tree.values(',
+        'Object.entries(': 'Tree.entries(',
+        'Object.assign(': 'Tree.merge(',
+        # Type checks
+        'typeof ':      '',  # handled separately
+        'instanceof ':  ':: ',
+        # Nullish
+        ' === null':    ' == none',
+        ' === undefined': ' == none',
+        ' !== null':    ' != none',
+        ' !== undefined': ' != none',
+        '=== ':         '== ',
+        '!== ':         '!= ',
+    }
+
+    # ── Type mappings for TypeScript ──────────────────────────────
+    _TYPE_MAP = {
+        'string':   'S',
+        'number':   'R',
+        'boolean':  'L',
+        'void':     'none',
+        'any':      'Tree',
+        'unknown':  'Tree',
+        'null':     'none',
+        'undefined': 'none',
+        'Array':    '[]',
+        'Record':   '{S: Tree}',
+        'Map':      '{S: Tree}',
+        'Set':      '[Tree]',
+        'Promise':  'Tree',
+    }
+
     lines = []
     lines.append(f'// Transpiled from {lang}')
+    lines.append('o "Formats/JSON"')
     lines.append('')
 
-    # Basic structural conversion — not a full parser,
-    # but handles common patterns
     for line in source.split('\n'):
         stripped = line.strip()
+        indent = '\t' * (len(line) - len(line.lstrip()))
+
         if not stripped or stripped.startswith('//'):
             lines.append(line)
             continue
+
+        result = stripped
+
+        # Apply call mappings
+        for js_call, u_call in _CALL_MAP.items():
+            result = result.replace(js_call, u_call)
+
+        # Apply method mappings
+        for js_method, u_method in _METHOD_MAP.items():
+            result = result.replace(js_method, u_method)
+
+        # Remove semicolons
+        result = result.rstrip(';')
+
         # import → o
-        if stripped.startswith('import '):
-            lines.append(line.replace('import ', 'o ').rstrip(';'))
-        # const/let/var assignment
-        elif any(stripped.startswith(kw + ' ') for kw in ('const', 'let', 'var')):
-            rest = stripped.split(' ', 1)[1].rstrip(';')
-            lines.append('\t' * (len(line) - len(line.lstrip())) + rest)
+        if result.startswith('import '):
+            # import { X } from 'mod' → o "mod"
+            if 'from ' in result:
+                mod = result.split('from ')[-1].strip().strip("'\"")
+                result = f'o "{mod}"'
+            else:
+                result = result.replace('import ', 'o ')
+
+        # export default / export → strip (U doesn't need export)
+        elif result.startswith('export default '):
+            result = result[15:]
+        elif result.startswith('export '):
+            result = result[7:]
+
+        # const/let/var → plain assignment
+        if any(result.startswith(kw + ' ') for kw in ('const', 'let', 'var')):
+            rest = result.split(' ', 1)[1]
+            # TypeScript type annotations: `name: type = value`
+            if ': ' in rest and '=' in rest:
+                name_type, value = rest.split('=', 1)
+                name = name_type.split(':')[0].strip()
+                ts_type = name_type.split(':')[1].strip() if ':' in name_type else ''
+                u_type = _TYPE_MAP.get(ts_type, 'Tree') if ts_type else ''
+                if u_type:
+                    result = f'{name}: {u_type} +M ={value}'
+                else:
+                    result = f'{name} +M ={value}'
+            else:
+                result = rest
+
         # function → f
-        elif stripped.startswith('function '):
-            name_rest = stripped[9:].rstrip('{').strip()
+        elif result.startswith('function '):
+            name_rest = result[9:].rstrip('{').strip()
             paren = name_rest.index('(') if '(' in name_rest else len(name_rest)
             name = name_rest[:paren]
             params = name_rest[paren:]
-            lines.append(f'f {name}{params} -> Tree')
-        # arrow functions
-        elif '=>' in stripped and not stripped.startswith('r '):
-            lines.append(line.rstrip(';'))
-        # console.log → log
-        elif 'console.log' in stripped:
-            lines.append(line.replace('console.log', 'log').rstrip(';'))
+            # TypeScript return type
+            ret = 'Tree'
+            if '): ' in params:
+                params_part, ret_part = params.rsplit('): ', 1)
+                params = params_part + ')'
+                ret = _TYPE_MAP.get(ret_part.strip(), 'Tree')
+            result = f'f {name}{params} -> {ret}'
+
+        # async function → a f
+        elif result.startswith('async function '):
+            name_rest = result[15:].rstrip('{').strip()
+            paren = name_rest.index('(') if '(' in name_rest else len(name_rest)
+            name = name_rest[:paren]
+            params = name_rest[paren:]
+            result = f'a f {name}{params} -> Tree'
+
+        # class → d
+        elif result.startswith('class '):
+            parts = result[6:].rstrip('{').strip().split(' extends ')
+            name = parts[0].strip()
+            if len(parts) > 1:
+                result = f'd {name} : {parts[1].strip()}'
+            else:
+                result = f'd {name}'
+
         # return → r =>
-        elif stripped.startswith('return '):
-            val = stripped[7:].rstrip(';')
-            indent = '\t' * (len(line) - len(line.lstrip()))
-            lines.append(f'{indent}r => {val}')
-        else:
-            lines.append(line.rstrip(';'))
+        elif result.startswith('return '):
+            result = f'r => {result[7:]}'
+
+        # throw → x =>
+        elif result.startswith('throw '):
+            result = f'x => {result[6:]}'
+
+        # await → a
+        elif 'await ' in result:
+            result = result.replace('await ', 'a ')
+
+        # new X(...) → X(...)
+        if 'new ' in result:
+            result = result.replace('new ', '')
+
+        # null/undefined → none
+        result = result.replace(' null', ' none').replace(' undefined', ' none')
+
+        # Template literals: `...${x}...` → "..." + x + "..."
+        # (basic — doesn't handle nested templates)
+        if '`' in result:
+            import re as _re
+            def _convert_template(m):
+                s = m.group(0)[1:-1]  # strip backticks
+                parts = _re.split(r'\$\{([^}]+)\}', s)
+                converted = []
+                for i, part in enumerate(parts):
+                    if i % 2 == 0:
+                        if part:
+                            converted.append(f'"{part}"')
+                    else:
+                        converted.append(part)
+                return ' + '.join(converted) if converted else '""'
+            result = _re.sub(r'`[^`]*`', _convert_template, result)
+
+        lines.append(indent + result)
 
     return {'output': '\n'.join(lines)}
 
@@ -1376,6 +1571,16 @@ def _cmd_launcher():
                 result = _transpile_source(source, lang)
                 self._json_response(result)
 
+            elif self.path == '/api/compile_project':
+                # Accept a zip of .u files, compile the entire project, return C
+                result = _compile_project_zip(body)
+                self._json_response(result)
+
+            elif self.path == '/api/transpile_project':
+                # Accept a zip of PHP/JS/TS/Python files, transpile all, then compile
+                result = _transpile_project_zip(body)
+                self._json_response(result)
+
             else:
                 self.send_error(404)
 
@@ -1410,6 +1615,178 @@ def _cmd_launcher():
     def _transpile_source(source, lang):
         """Transpile JS/TS/PHP/Python to U using the real transpilers."""
         return transpile_source(source, lang)
+
+    def _compile_project_zip(zip_bytes):
+        """Accept a zip of .u files, compile the entire project, return C."""
+        import zipfile
+        try:
+            tmpdir = tempfile.mkdtemp(prefix='u-project-')
+            # Extract zip
+            zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+            zf.extractall(tmpdir)
+            zf.close()
+
+            # Find the entry point: main.u, src/main.u, or the first .u file
+            entry = None
+            for root, dirs, files in os.walk(tmpdir):
+                for f in sorted(files):
+                    if f.endswith('.u'):
+                        full = os.path.join(root, f)
+                        if f == 'main.u' or f == 'Main.u':
+                            entry = full
+                            break
+                        if entry is None:
+                            entry = full
+                if entry and (os.path.basename(entry) in ('main.u', 'Main.u')):
+                    break
+
+            if not entry:
+                return {'error': 'No .u files found in the archive'}
+
+            # Compile
+            out_path = os.path.join(tmpdir, '_output.c')
+            old_stdout = sys.stdout
+            sys.stdout = capture = io.StringIO()
+            try:
+                result = main([entry, '-o', out_path])
+                messages = capture.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            if result != 0:
+                return {'error': messages or 'Compilation failed', 'messages': messages}
+
+            # Read the generated C
+            if os.path.exists(out_path):
+                with open(out_path, 'r', encoding='utf-8') as cf:
+                    c_code = cf.read()
+                # Count stats
+                u_files = []
+                u_lines = 0
+                for root, dirs, files in os.walk(tmpdir):
+                    for f in files:
+                        if f.endswith('.u'):
+                            full = os.path.join(root, f)
+                            with open(full, 'r', encoding='utf-8') as uf:
+                                lines = len(uf.readlines())
+                            u_files.append(os.path.relpath(full, tmpdir))
+                            u_lines += lines
+                return {
+                    'output': c_code,
+                    'stats': {
+                        'u_files': len(u_files),
+                        'u_lines': u_lines,
+                        'c_lines': len(c_code.split('\n')),
+                        'files': u_files,
+                    },
+                    'messages': messages,
+                }
+            return {'error': 'No C output generated', 'messages': messages}
+        except Exception as exc:
+            return {'error': str(exc)}
+        finally:
+            import shutil
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def _transpile_project_zip(zip_bytes):
+        """Accept a zip of PHP/JS/TS/Python, transpile all to U, then compile."""
+        import zipfile
+        try:
+            tmpdir = tempfile.mkdtemp(prefix='u-transpile-')
+            zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+            zf.extractall(tmpdir)
+            zf.close()
+
+            # Transpile each source file to .u
+            transpiled = []
+            errors = []
+            lang_map = {'.php': 'php', '.py': 'python', '.js': 'javascript',
+                        '.ts': 'typescript', '.mjs': 'javascript'}
+
+            for root, dirs, files in os.walk(tmpdir):
+                for f in sorted(files):
+                    ext = os.path.splitext(f)[1].lower()
+                    if ext not in lang_map and ext != '.u':
+                        continue
+                    full = os.path.join(root, f)
+                    with open(full, 'r', encoding='utf-8', errors='replace') as sf:
+                        source = sf.read()
+
+                    if ext == '.u':
+                        transpiled.append({'path': os.path.relpath(full, tmpdir), 'code': source})
+                        continue
+
+                    result = transpile_source(source, lang_map[ext])
+                    if result.get('error'):
+                        errors.append({'file': f, 'error': result['error']})
+                    else:
+                        u_path = full.rsplit('.', 1)[0] + '.u'
+                        u_code = result.get('output', '')
+                        with open(u_path, 'w', encoding='utf-8') as uf:
+                            uf.write(u_code)
+                        transpiled.append({'path': os.path.relpath(u_path, tmpdir), 'code': u_code})
+                        # Remove original so compiler doesn't see it
+                        os.remove(full)
+
+            if not transpiled:
+                return {'error': 'No transpilable files found', 'transpile_errors': errors}
+
+            # Now compile the project
+            compile_result = _compile_project_zip(open('/dev/null', 'rb').read())
+            # Actually repackage as zip and call _compile_project_zip...
+            # Simpler: just find entry and compile directly
+            entry = None
+            for root, dirs, files in os.walk(tmpdir):
+                for f in sorted(files):
+                    if f.endswith('.u'):
+                        full = os.path.join(root, f)
+                        if f in ('main.u', 'Main.u', 'index.u', 'app.u'):
+                            entry = full
+                            break
+                        if entry is None:
+                            entry = full
+                if entry and os.path.basename(entry) in ('main.u', 'Main.u', 'index.u', 'app.u'):
+                    break
+
+            if not entry:
+                return {
+                    'transpiled': [{'path': t['path'], 'lines': len(t['code'].split('\n'))} for t in transpiled],
+                    'transpile_errors': errors,
+                    'error': 'Transpilation succeeded but no entry point found (main.u, index.u, app.u)',
+                }
+
+            out_path = os.path.join(tmpdir, '_output.c')
+            old_stdout = sys.stdout
+            sys.stdout = capture = io.StringIO()
+            try:
+                result = main([entry, '-o', out_path])
+                messages = capture.getvalue()
+            finally:
+                sys.stdout = old_stdout
+
+            resp = {
+                'transpiled': [{'path': t['path'], 'lines': len(t['code'].split('\n'))} for t in transpiled],
+                'transpile_errors': errors,
+                'messages': messages,
+            }
+
+            if os.path.exists(out_path):
+                with open(out_path, 'r', encoding='utf-8') as cf:
+                    resp['output'] = cf.read()
+                resp['stats'] = {
+                    'u_files': len(transpiled),
+                    'u_lines': sum(len(t['code'].split('\n')) for t in transpiled),
+                    'c_lines': len(resp['output'].split('\n')),
+                }
+            else:
+                resp['error'] = 'Compilation failed: ' + (messages or 'unknown error')
+
+            return resp
+        except Exception as exc:
+            return {'error': str(exc)}
+        finally:
+            import shutil
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
     try:
         server = http.server.HTTPServer(('127.0.0.1', PORT), Handler)
