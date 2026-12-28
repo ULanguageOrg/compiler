@@ -1,0 +1,16 @@
+// examples/errors — a typed error and a guard.
+//
+// `cond | x Err(...)` is the or-else guard: it throws when cond is falsy.
+// So `nn <= 100 | x TooBig(...)` throws exactly when nn > 100.
+
+d TooBig
+	value: I = 0
+
+f checked(nn: I) -> I ! TooBig
+	nn <= 100 | x TooBig(value: nn)
+	r => nn
+
+f run() -> I
+	res = checked(50)
+	log("checked passed for 50")
+	r => res

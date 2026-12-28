@@ -1,0 +1,8 @@
+f px_additional_strlen(value: S) -> I64
+	...
+
+f px_quotient(left: I64, right: I64) -> I64
+	...
+
+f main() -> I
+	r => I(px_additional_strlen("natives") + px_quotient(71, 2))

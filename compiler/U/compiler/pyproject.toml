@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "u2c"
+version = "0.1.0"
+description = "The U language compiler — a verifying transpiler from U to C (and beyond)."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "See LICENSE" }
+authors = [{ name = "The U language project" }]
+keywords = ["u", "u-lang", "compiler", "transpiler", "c", "verification", "llm"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Compilers",
+    "Intended Audience :: Developers",
+]
+
+[project.scripts]
+u2c = "u2c.cli:main"
+
+[project.urls]
+Homepage = "https://safebots.ai/language.html"
+
+[tool.setuptools]
+# Ship the compiler package plus its non-Python data (the C runtime header).
+packages = ["u2c", "u2c.codegen"]
+
+[tool.setuptools.package-data]
+u2c = ["runtime/*.h"]

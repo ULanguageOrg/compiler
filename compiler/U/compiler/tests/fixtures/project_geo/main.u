@@ -1,0 +1,12 @@
+o "./lib"
+
+f main() -> I
+	bx = Box({ corner: Point({ xx: 1, yy: 2 }), side: 3 })
+	fc = bx.far_corner()
+	dd = fc.manhattan(origin())
+	pts: [Point] +M = []
+	pts.push(fc)
+	pts.push(origin())
+	total = bx.area() + perimeter(bx) + dd + pts.len
+	total == 9 + 12 + 9 + 2 ? r => 0
+	r => 1

@@ -1,0 +1,14 @@
+o "./geo"
+
+d Box
+	corner: Point +M = Point({ xx: 0, yy: 0 })
+	side: I +M = 1
+
+	f area() -> I
+		r => t.side * t.side
+
+	f far_corner() -> Point
+		r => Point({ xx: t.corner.xx + t.side, yy: t.corner.yy + t.side })
+
+f perimeter(bx: Box) -> I
+	r => 4 * bx.side

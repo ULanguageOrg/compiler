@@ -1,0 +1,145 @@
+// kitchen_sink.u — a small task scheduler that touches most of U's surface.
+
+o "Math"
+
+// ── Enum via subtypes (zero-field subtypes are auto-singletons) ─────
+d Priority
+d Priority.Low      : Priority
+d Priority.Normal   : Priority
+d Priority.High     : Priority
+d Priority.Critical : Priority
+
+// ── Struct with fields and methods ──────────────────────────────────
+d Task
+	id:       I = 0
+	label:    S = ""
+	priority: Priority
+	done:     L = false
+	retries:  I = 0
+
+	f+G make(id: I, label: S, priority: Priority) -> Task
+		r => Task({ id: id, label: label, priority: priority, done: false, retries: 0 })
+
+	// Instance method — `t` is the implicit receiver
+	f weight() -> I
+		t.priority :: Priority.Critical ? r => 100
+		t.priority :: Priority.High     ? r => 50
+		t.priority :: Priority.Normal   ? r => 10
+		r => 1
+
+	f describe() -> S
+		tag = t.done ? "done" : "pending"
+		r => "[" + t.id.__string__() + "] " + t.label + " (" + tag + ")"
+
+// ── Interface (structural) ──────────────────────────────────────────
+d Runnable
+	f run() -> L
+
+// ── A type implementing the interface ───────────────────────────────
+d JobRunner : Runnable
+	task: Task
+
+	f run() -> L
+		t.task.done ? r => false
+		r => t.task.retries < 3
+
+// ── Container ───────────────────────────────────────────────────────
+d TaskQueue
+	items: [Task]
+	name:  S = ""
+
+	f+G make(name: S) -> TaskQueue
+		r => TaskQueue({ items: [], name: name })
+
+	f enqueue(task: Task) -> none
+		t.items = t.items + [task]
+
+	f dequeue() -> Task +N
+		t.items.length == 0 ? r => none
+		best: Task +N +M = none
+		t.items.on((tt: Task) => (
+			best == none ?
+				best = tt
+			:
+				tt.weight() > best?.weight() ?
+					best = tt
+		))
+		r => best
+
+	f count() -> I
+		r => t.items.length
+
+	f pending() -> I
+		nn: I +M = 0
+		t.items.on((tt: Task) => (
+			tt.done == false ?
+				nn = nn + 1
+		))
+		r => nn
+
+// ── Guard & nullable patterns ───────────────────────────────────────
+f find_task(queue: TaskQueue, id: I) -> Task +N
+	result: Task +N +M = none
+	queue.items.on((tt: Task) => (
+		tt.id == id ?
+			result = tt
+	))
+	r => result
+
+f run_next(queue: TaskQueue) -> S
+	next: Task +N = queue.dequeue()
+	next == none ? r => "queue empty"
+	runner = JobRunner({ task: next })
+	ok: L = runner.run()
+	ok ?
+		r => next.label + " succeeded"
+	:
+		r => next.label + " failed after " + next.retries.__string__() + " retries"
+
+// ── Bit manipulation ────────────────────────────────────────────────
+f pack_flags(done: L, critical: L, retry: L) -> I
+	bits: I +M = 0
+	done     & bits = bits ~| 1
+	critical & bits = bits ~| 2
+	retry    & bits = bits ~| 4
+	r => bits
+
+f has_flag(packed: I, flag: I) -> L
+	r => (packed ~& flag) != 0
+
+// ── Ternary & math ─────────────────────────────────────────────────
+f clamp(val: R, lo: R, hi: R) -> R
+	r => val < lo ? lo : (val > hi ? hi : val)
+
+f score(task: Task) -> R
+	base: R = R(task.weight())
+	penalty: R = R(task.retries) * 0.2
+	r => Math.max(base - penalty, 0.0)
+
+// ── Entry point ─────────────────────────────────────────────────────
+f main()
+	qq: TaskQueue +M = TaskQueue.make("daily")
+	qq.enqueue(Task.make(1, "deploy api", Priority.High))
+	qq.enqueue(Task.make(2, "write tests", Priority.Normal))
+	qq.enqueue(Task.make(3, "fix auth bug", Priority.Critical))
+	qq.enqueue(Task.make(4, "update docs", Priority.Low))
+
+	log("Queue: " + qq.name + " — " + qq.count().__string__() + " tasks")
+	log("Pending: " + qq.pending().__string__())
+
+	// find and describe
+	found: Task +N = find_task(qq, 3)
+	found != none ?
+		log("Found: " + found.describe())
+	:
+		log("Task 3 not found")
+
+	// run highest-priority
+	log(run_next(qq))
+
+	// bit flags
+	flags: I = pack_flags(true, true, false)
+	log("flags=" + flags.__string__() + " has_critical=" + has_flag(flags, 2).__string__())
+
+	// clamp
+	log("clamped=" + clamp(150.0, 0.0, 100.0).__string__())

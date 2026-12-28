@@ -1,0 +1,9 @@
+// examples/fib — recursion and the ternary (cond ? then ! else).
+
+f fib(nn: I) -> I
+	r => nn < 2 ? nn ! fib(nn - 1) + fib(nn - 2)
+
+f run() -> I
+	result = fib(10)
+	log("computed fib(10)")
+	r => result
