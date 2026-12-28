@@ -607,11 +607,15 @@ class FuncCodegen:
                                           # the guard-pattern codegen, not by
                                           # inspection.
         _vn = c_var_name(node.name)
+        # Function-pointer types in C require the variable name INSIDE the
+        # `(*)`: `int32_t (*fn)(int32_t)`, not `int32_t (*)(int32_t) fn`.
+        # Use c_decl which handles this correctly.
+        _decl = c_decl(node.typ, node.name, known_classes=self.known_classes) if node.typ else f'{c_ty} {_vn}'
         if node.init is None:
-            em.line(f'{c_ty} {_vn};')
+            em.line(f'{_decl};')
             return
         if is_x_call(node.init):
-            em.line(f'{c_ty} {_vn};')
+            em.line(f'{_decl};')
             self.emit_x_call(em, node.init, result_var=_vn, result_type=node.typ)
             return
         # List-literal init with a declared list type: coerce the
@@ -621,7 +625,7 @@ class FuncCodegen:
         # literal alone would fall back to first-element inference.
         init_rhs = self.ex.emit_typed_list_init(node.init, node.typ)
         if init_rhs is not None:
-            em.line(f'{c_ty} {_vn} = {init_rhs};')
+            em.line(f'{_decl} = {init_rhs};')
             return
         # Q materialization: when declared type is N or I but init is Q,
         # wrap in u_q_to_double / u_q_to_int
@@ -638,8 +642,7 @@ class FuncCodegen:
             init_c = self.ex.coerce_value(node.typ, node.init, init_c)
         else:
             init_c = self._nullable_scalar_value(node.typ, node.init, init_c)
-        _vname = c_var_name(node.name)
-        em.line(f'{c_ty} {_vname} = {init_c};')
+        em.line(f'{_decl} = {init_c};')
         # Track +R locals for RAII cleanup at scope exit
         if hasattr(self.ex, 'rc_locals') and node.typ and node.typ.has('+R'):
             # A member/index/local read borrows an existing object reference.
@@ -647,8 +650,8 @@ class FuncCodegen:
             # can release it; the source container/alias must remain valid.
             borrowed=(isinstance(node.init,(Identifier,Member)) or isinstance(node.init,BinOp) and node.init.op=='[]')
             if borrowed and node.typ.base in self.known_classes:
-                em.line(f'u_retain({_vname});')
-            self.ex.rc_locals.add(_vname)
+                em.line(f'u_retain({_vn});')
+            self.ex.rc_locals.add(_vn)
 
     def _nullable_scalar_value(self, target, source, emitted):
         """Promote a present scalar to the ordinary nullable scalar ABI."""

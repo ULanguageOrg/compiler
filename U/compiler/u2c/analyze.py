@@ -419,7 +419,7 @@ class WaveAnalyzer:
     def _compile(self, u_path, c_path):
         """Compile U → C and collect errors."""
         try:
-            compiler_dir = '/tmp/greg_u/compiler/U/compiler'
+            compiler_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             result = subprocess.run(
                 [sys.executable, '-I', '-c', f'''
 import sys, os, io
@@ -664,8 +664,26 @@ sys.exit(rc)
 
     def _map_to_source(self, func_name, param_name=None):
         """Map a U function/param back to source line number."""
+        if not func_name or func_name == '?':
+            return None
+        # Try direct match first, then strip class prefix (Config__load → load)
         src_line = self._find_func_in_source(func_name)
-        return src_line
+        if not src_line and '__' in func_name:
+            src_line = self._find_func_in_source(func_name.rsplit('__', 1)[-1])
+        if not src_line and '_' in func_name:
+            src_line = self._find_func_in_source(func_name.lstrip('_'))
+        if src_line:
+            # If we have a param_name, try to find it within the function body
+            if param_name and src_line < len(self.source_lines):
+                for idx in range(src_line, min(src_line + 50, len(self.source_lines))):
+                    if re.search(rf'\b{re.escape(param_name)}\b', self.source_lines[idx]):
+                        return idx + 1
+            return src_line
+        # Fallback: search for the name anywhere as a class or assignment
+        for idx, line in enumerate(self.source_lines, 1):
+            if re.search(rf'class\s+{re.escape(func_name)}\b', line):
+                return idx
+        return None
 
     def _classify_remaining(self, errors, u_code, wave_num):
         """Classify remaining errors as diagnostics for the user."""

@@ -1353,11 +1353,25 @@ class Linter(DeclChecksMixin):
         if not all(getattr(sig, 'decl', None) and sig.decl.body and not self._is_abstract_body(sig.decl.body) for sig in candidates): return []
         return candidates
 
+    def _extract_func_caps(self, func_name: str) -> set:
+        """Extract declared +C capabilities from a named function."""
+        caps = set()
+        for sig in self.functions.get(func_name, []):
+            decl = getattr(sig, 'decl', None)
+            if decl:
+                for cm in (getattr(decl, 'mods', []) or []):
+                    if isinstance(cm, str) and cm.startswith('+C(') and cm.endswith(')'):
+                        for cc in cm[3:-1].split(','):
+                            cc = cc.strip()
+                            if cc:
+                                caps.add(cc)
+        return caps
+
     def _infer_capabilities(self, node: Node) -> set:
         """Walk function body, collect all +C calls, map to capability names.
 
         Returns the minimum capability set this function needs."""
-        from .ast_nodes import Call, Member, Identifier
+        from .ast_nodes import Call, Member, Identifier, Lambda
         from .codegen.ctypes_map import list_elem_type, map_kv_types, set_elem_type
 
         inferred = set()
@@ -1460,7 +1474,22 @@ class Linter(DeclChecksMixin):
                     if is_effect:
                         inferred.add(cap)
 
+                # User-defined +C functions: propagate their declared
+                # capabilities even when their name is not in _METHOD_TO_CAP.
+                # This catches calls through lambdas, .map(), and by-name
+                # function passing — anywhere the callee's +C must bubble
+                # up to the enclosing function.
+                if not is_effect and callee:
+                    callee_caps = self._extract_func_caps(callee)
+                    inferred.update(callee_caps)
+
+                # Check args: a +C function passed BY NAME as an argument
+                # (not called, just referenced) propagates its capabilities.
+                # e.g. .map(helper) where helper is +C(FileWrite)
                 for a in getattr(n, 'args', []):
+                    if isinstance(a, Identifier) and a.name in self.functions:
+                        ref_caps = self._extract_func_caps(a.name)
+                        inferred.update(ref_caps)
                     walk(a)
                 for a in (getattr(n, 'named_args', {}) or {}).values():
                     walk(a)
@@ -1469,7 +1498,7 @@ class Linter(DeclChecksMixin):
 
             for attr in ('body', 'left', 'right', 'cond', 'then', 'els',
                          'value', 'target', 'expr', 'init', 'update',
-                         'lhs', 'rhs'):
+                         'lhs', 'rhs', 'obj', 'func', 'params'):
                 child = getattr(n, attr, None)
                 if isinstance(child, list):
                     for item in child:
@@ -1564,14 +1593,27 @@ class Linter(DeclChecksMixin):
                                             f"{'is pure (no +C)' if not declared else 'only declares +C(' + ', '.join(sorted(declared)) + ')'} "
                                             f"— missing: {', '.join(sorted(missing))}")
                                 # Don't merge into inferred — propagation is a separate check
+                # Check args: a +C function passed BY NAME propagates its caps.
                 for a in getattr(n, 'args', []):
+                    if isinstance(a, Identifier) and a.name in self.functions:
+                        ref_caps = self._extract_func_caps(a.name)
+                        if ref_caps:
+                            missing = ref_caps - declared
+                            if missing:
+                                self.err(node,
+                                    f"`{node.name}` passes `{a.name}` as a callback, "
+                                    f"which requires +C({', '.join(sorted(ref_caps))}) "
+                                    f"but `{node.name}` "
+                                    f"{'is pure (no +C)' if not declared else 'only declares +C(' + ', '.join(sorted(declared)) + ')'} "
+                                    f"— missing: {', '.join(sorted(missing))}")
                     _check_callee_caps(a)
                 for a in (getattr(n, 'named_args', {}) or {}).values():
                     _check_callee_caps(a)
                 if isinstance(n.func, Member):
                     _check_callee_caps(n.func.obj)
             for attr in ('body', 'left', 'right', 'cond', 'then', 'els',
-                         'value', 'target', 'expr', 'init', 'update'):
+                         'value', 'target', 'expr', 'init', 'update',
+                         'obj', 'func', 'params'):
                 child = getattr(n, attr, None)
                 if isinstance(child, list):
                     for item in child:
@@ -1622,6 +1664,29 @@ class Linter(DeclChecksMixin):
         # Check dangerous combinations on the union of inferred and declared
         all_caps = inferred | declared
         self._check_dangerous_combinations(node, all_caps)
+
+        # ── Collusion awareness: +C exception handlers receiving from pure code ──
+        # If this function has +C and handles exceptions (x { } .on()), and the
+        # code inside the try block calls pure functions that throw, flag the
+        # combination — a pure thrower could shape exception data to influence
+        # the handler's effectful behavior.
+        if is_effectful and hasattr(node, 'body') and node.body:
+            from .ast_nodes import Guard, Fallback
+            for stmt in node.body:
+                inner = getattr(stmt, 'expr', stmt) if hasattr(stmt, 'expr') else stmt
+                if isinstance(inner, (Guard, Fallback)):
+                    guarded = getattr(inner, 'body', getattr(inner, 'left', None))
+                    handler = getattr(inner, 'handler', getattr(inner, 'right', None))
+                    if guarded and handler:
+                        # Check if guarded code calls pure functions that throw
+                        handler_caps = self._extract_func_caps(getattr(handler, 'name', '') or '') if hasattr(handler, 'name') else set()
+                        if declared and not handler_caps:
+                            # Handler is inline — its caps come from the enclosing function
+                            self.info(node,
+                                f"`{node.name}` has +C({', '.join(sorted(declared))}) and "
+                                f"handles exceptions from code that may be pure — "
+                                f"verify the handler does not use exception data to "
+                                f"determine its effectful behavior (collusion risk)")
 
         # Deep flow analysis — does data actually flow between capabilities?
         if len(all_caps) > 1:
