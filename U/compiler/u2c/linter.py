@@ -1353,6 +1353,41 @@ class Linter(DeclChecksMixin):
         if not all(getattr(sig, 'decl', None) and sig.decl.body and not self._is_abstract_body(sig.decl.body) for sig in candidates): return []
         return candidates
 
+    @staticmethod
+    def _ast_children(node):
+        """Yield every child AST node of *node*, generically.
+
+        Walks all dataclass fields plus tuple/list contents, so new AST
+        attributes are covered automatically — no hardcoded attribute list
+        to fall out of sync.
+        """
+        import dataclasses as _dc
+        if node is None:
+            return
+        if _dc.is_dataclass(node) and not isinstance(node, type):
+            for f in _dc.fields(node):
+                val = getattr(node, f.name, None)
+                if val is None:
+                    continue
+                if isinstance(val, Node):
+                    yield val
+                elif isinstance(val, list):
+                    for item in val:
+                        if isinstance(item, Node):
+                            yield item
+                        elif isinstance(item, (tuple, list)):
+                            for sub in item:
+                                if isinstance(sub, Node):
+                                    yield sub
+                elif isinstance(val, tuple):
+                    for sub in val:
+                        if isinstance(sub, Node):
+                            yield sub
+                elif isinstance(val, dict):
+                    for sub in val.values():
+                        if isinstance(sub, Node):
+                            yield sub
+
     def _extract_func_caps(self, func_name: str) -> set:
         """Extract declared +C capabilities from a named function."""
         caps = set()
@@ -1371,10 +1406,11 @@ class Linter(DeclChecksMixin):
         """Walk function body, collect all +C calls, map to capability names.
 
         Returns the minimum capability set this function needs."""
-        from .ast_nodes import Call, Member, Identifier, Lambda
+        from .ast_nodes import Call, Member, Identifier, Lambda, VarDecl, Assignment
         from .codegen.ctypes_map import list_elem_type, map_kv_types, set_elem_type
 
         inferred = set()
+        var_caps = {}  # track variables holding +C function references
 
         def walk(n: Node):
             if n is None:
@@ -1490,26 +1526,65 @@ class Linter(DeclChecksMixin):
                     if isinstance(a, Identifier) and a.name in self.functions:
                         ref_caps = self._extract_func_caps(a.name)
                         inferred.update(ref_caps)
-                    walk(a)
-                for a in (getattr(n, 'named_args', {}) or {}).values():
-                    walk(a)
-                if isinstance(n.func, Member):
-                    walk(n.func.obj)
 
-            for attr in ('body', 'left', 'right', 'cond', 'then', 'els',
-                         'value', 'target', 'expr', 'init', 'update',
-                         'lhs', 'rhs', 'obj', 'func', 'params'):
-                child = getattr(n, attr, None)
-                if isinstance(child, list):
-                    for item in child:
-                        walk(item)
-                elif child is not None:
-                    walk(child)
+                # Stored-variable resolution: if a Call's func is an
+                # Identifier that is NOT a known function but WAS assigned
+                # a +C function reference, propagate those capabilities.
+                if isinstance(n.func, Identifier) and n.func.name not in self.functions:
+                    stored = var_caps.get(n.func.name)
+                    if stored:
+                        inferred.update(stored)
 
-        if hasattr(node, 'body') and node.body:
-            for stmt in node.body:
-                walk(stmt)
+            # Track variable assignments of +C function references:
+            #   go = helper  →  var_caps['go'] = helper's +C set
+            if isinstance(n, (VarDecl, Assignment)):
+                lhs_name = getattr(n, 'name', None) or (getattr(n.lhs, 'name', None) if hasattr(n, 'lhs') else None)
+                rhs = getattr(n, 'init', None) or getattr(n, 'rhs', None)
+                if lhs_name and isinstance(rhs, Identifier) and rhs.name in self.functions:
+                    ref_caps = self._extract_func_caps(rhs.name)
+                    if ref_caps:
+                        var_caps[lhs_name] = ref_caps
 
+            # Generic child walker — visits ALL dataclass fields, tuples,
+            # lists, dicts.  No hardcoded attribute list to miss.
+            for child in self._ast_children(n):
+                walk(child)
+
+        # Walk the entire function node, not just its body — this catches
+        # default argument values (in `trailing`), struct field initializers,
+        # and any other child the hardcoded list used to miss.
+        walk(node)
+
+        return inferred
+
+    def _infer_capabilities_toplevel(self, stmt: Node) -> set:
+        """Walk a single top-level statement for +C calls.
+
+        Uses the same logic as _infer_capabilities but without
+        requiring a function node — for checking file-scope code."""
+        from .ast_nodes import Call, Member, Identifier, VarDecl, Assignment
+        inferred = set()
+
+        def walk(n):
+            if n is None:
+                return
+            if isinstance(n, Call):
+                callee = None
+                if isinstance(n.func, Identifier):
+                    callee = n.func.name
+                elif isinstance(n.func, Member):
+                    callee = n.func.attr
+                if callee:
+                    # Check builtins
+                    if callee in self._METHOD_TO_CAP:
+                        inferred.add(self._METHOD_TO_CAP[callee])
+                    # Check user-defined +C functions
+                    callee_caps = self._extract_func_caps(callee)
+                    inferred.update(callee_caps)
+            for child in self._ast_children(n):
+                walk(child)
+
+        walk(stmt)
         return inferred
 
     def _check_dangerous_combinations(self, node: Node, caps: set):
@@ -1543,7 +1618,7 @@ class Linter(DeclChecksMixin):
         # ── Propagation check ────────────────────────────────────────
         # If this function calls another +C function, the callee's
         # declared caps must be a subset of this function's declared caps.
-        from .ast_nodes import Call, Identifier, Member
+        from .ast_nodes import Call, Identifier, Member, VarDecl, Assignment
         declared = set()
         for mod in mods:
             if isinstance(mod, str) and mod.startswith('+C(') and mod.endswith(')'):
@@ -1552,6 +1627,8 @@ class Linter(DeclChecksMixin):
                     cap = cap.strip()
                     if cap:
                         declared.add(cap)
+
+        callee_var_caps = {}  # track variables holding +C function references
 
         # Walk calls and check callee's declared caps
         def _check_callee_caps(n: Node):
@@ -1606,24 +1683,37 @@ class Linter(DeclChecksMixin):
                                     f"but `{node.name}` "
                                     f"{'is pure (no +C)' if not declared else 'only declares +C(' + ', '.join(sorted(declared)) + ')'} "
                                     f"— missing: {', '.join(sorted(missing))}")
-                    _check_callee_caps(a)
-                for a in (getattr(n, 'named_args', {}) or {}).values():
-                    _check_callee_caps(a)
-                if isinstance(n.func, Member):
-                    _check_callee_caps(n.func.obj)
-            for attr in ('body', 'left', 'right', 'cond', 'then', 'els',
-                         'value', 'target', 'expr', 'init', 'update',
-                         'obj', 'func', 'params'):
-                child = getattr(n, attr, None)
-                if isinstance(child, list):
-                    for item in child:
-                        _check_callee_caps(item)
-                elif child is not None:
-                    _check_callee_caps(child)
 
-        if hasattr(node, 'body') and node.body:
-            for stmt in node.body:
-                _check_callee_caps(stmt)
+                # Stored-variable resolution: a Call through a var that
+                # holds a +C function reference.
+                if isinstance(n.func, Identifier) and n.func.name not in self.functions:
+                    stored = callee_var_caps.get(n.func.name)
+                    if stored:
+                        missing = stored - declared
+                        if missing:
+                            self.err(node,
+                                f"`{node.name}` calls `{n.func.name}` which holds a +C function "
+                                f"requiring +C({', '.join(sorted(stored))}) "
+                                f"but `{node.name}` "
+                                f"{'is pure (no +C)' if not declared else 'only declares +C(' + ', '.join(sorted(declared)) + ')'} "
+                                f"— missing: {', '.join(sorted(missing))}")
+
+            # Track variable assignments of +C function references
+            if isinstance(n, (VarDecl, Assignment)):
+                lhs_name = getattr(n, 'name', None) or (getattr(n.lhs, 'name', None) if hasattr(n, 'lhs') else None)
+                rhs = getattr(n, 'init', None) or getattr(n, 'rhs', None)
+                if lhs_name and isinstance(rhs, Identifier) and rhs.name in self.functions:
+                    ref_caps = self._extract_func_caps(rhs.name)
+                    if ref_caps:
+                        callee_var_caps[lhs_name] = ref_caps
+
+            # Generic child walker — visits ALL dataclass fields
+            for child in self._ast_children(n):
+                _check_callee_caps(child)
+
+        # Walk the entire function node — catches default arguments,
+        # struct field initializers, and any other child.
+        _check_callee_caps(node)
 
         if not inferred:
             return  # pure function — nothing to enforce or suggest
@@ -2032,6 +2122,35 @@ class Linter(DeclChecksMixin):
     def check_Program(self, node: Node):
         for stmt in node.body:
             self.check(stmt)
+        # ── Top-level capability enforcement ─────────────────────────
+        # Code at file scope runs before main() and has no function
+        # signature to declare +C on.  Any +C call at top level is an
+        # error — there is no place to add the annotation.
+        if not getattr(self, 'no_caps', False):
+            from .ast_nodes import Call, Identifier, Member, FuncDecl, ClassDecl, VarDecl
+            for stmt in node.body:
+                if isinstance(stmt, FuncDecl):
+                    continue  # functions have their own checks
+                if isinstance(stmt, ClassDecl):
+                    # Check field defaults for +C calls
+                    for m in (stmt.members or []):
+                        if isinstance(m, VarDecl) and m.init is not None:
+                            field_caps = self._infer_capabilities_toplevel(m.init)
+                            if field_caps:
+                                self.err(m,
+                                    f"class '{stmt.name}' field '{m.name}' default "
+                                    f"performs side effects "
+                                    f"({', '.join(sorted(field_caps))}) — "
+                                    f"field defaults run at construction time; "
+                                    f"move this into a +C constructor or factory method")
+                    continue
+                top_caps = self._infer_capabilities_toplevel(stmt)
+                if top_caps:
+                    self.err(stmt,
+                        f"top-level code performs side effects "
+                        f"({', '.join(sorted(top_caps))}) — "
+                        f"+C calls are not allowed at file scope; "
+                        f"move this into a function with +C annotation")
 
     def check_FuncDecl(self, node: FuncDecl):
         self._refuse_unimplemented_z(node)

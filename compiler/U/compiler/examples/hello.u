@@ -1,5 +1,0 @@
-// examples/hello — the smallest complete U program.
-
-f run() -> I
-	log("Hello from U!")
-	r => 0
