@@ -110,6 +110,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: generated-c
+          path: selfhost/build
 
       - name: Setup
         if: matrix.setup
@@ -198,7 +199,9 @@ jobs:
           repository: ULanguageOrg/runtime
           path: _runtime
       - uses: actions/download-artifact@v4
-        with: { name: generated-c }
+        with:
+          name: generated-c
+          path: selfhost/build
       - name: Build
         run: |
           mkdir -p /tmp/cosmocc && cd /tmp/cosmocc
