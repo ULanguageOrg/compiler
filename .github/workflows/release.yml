@@ -31,6 +31,31 @@ jobs:
           main()
           " 2>&1 || test -f selfhost/build/compiler.c
           wc -l selfhost/build/compiler.c
+
+      - name: Patch generated C
+        run: |
+          python3 -c "
+          with open('selfhost/build/compiler.c') as f:
+              lines = f.readlines()
+          out = []
+          i = 0
+          removed = 0
+          while i < len(lines):
+              s = lines[i].strip()
+              if s == 'else {' and i > 0 and i + 1 < len(lines):
+                  prev = lines[i-1].strip()
+                  nxt = lines[i+1].strip()
+                  if (prev.endswith(';') or prev == '') and nxt == '}':
+                      i += 2
+                      removed += 1
+                      continue
+              out.append(lines[i])
+              i += 1
+          with open('selfhost/build/compiler.c', 'w') as f:
+              f.writelines(out)
+          print(f'Patched: removed {removed} stray else blocks')
+          "
+
       - uses: actions/upload-artifact@v4
         with:
           name: generated-c
@@ -39,6 +64,10 @@ jobs:
             U/compiler/u2c/runtime/
 
   # ── Native builds ────────────────────────────────────────────────
+  #
+  # The selfhost compiler only needs libtommath for bignum.
+  # Sodium, PCRE2 and zlib are webserver-runtime deps — stubbed out
+  # via -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB.
   build:
     name: ${{ matrix.name }}
     needs: generate
@@ -49,75 +78,29 @@ jobs:
           - name: linux-x64
             os: ubuntu-latest
             cc: gcc
-            flags: "-Os -DPX_SELFHOST -D_GNU_SOURCE -w"
             artifact: u-linux-x64
-            ext: ""
-            setup: |
-              sudo apt-get update
-              sudo apt-get install -y zlib1g-dev libpcre2-dev libsodium-dev
+            extra_flags: "-D_GNU_SOURCE"
 
           - name: linux-arm64
             os: ubuntu-latest
             cc: aarch64-linux-gnu-gcc
-            flags: "-Os -DPX_SELFHOST -D_GNU_SOURCE -w"
             artifact: u-linux-arm64
-            ext: ""
+            extra_flags: "-D_GNU_SOURCE"
             setup: |
               sudo apt-get update
               sudo apt-get install -y gcc-aarch64-linux-gnu
-              # Cross-compile zlib for aarch64
-              wget -q https://zlib.net/zlib-1.3.1.tar.gz
-              tar xzf zlib-1.3.1.tar.gz && cd zlib-1.3.1
-              CC=aarch64-linux-gnu-gcc CHOST=aarch64-linux-gnu ./configure --static
-              make -j$(nproc) && sudo make install prefix=/usr/aarch64-linux-gnu
-              cd ..
-              # Cross-compile pcre2 for aarch64
-              wget -q https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.42/pcre2-10.42.tar.gz
-              tar xzf pcre2-10.42.tar.gz && cd pcre2-10.42
-              CC=aarch64-linux-gnu-gcc ./configure --host=aarch64-linux-gnu --enable-static --disable-shared
-              make -j$(nproc) && sudo make install prefix=/usr/aarch64-linux-gnu
-              cd ..
-            extra_includes: "-I /usr/aarch64-linux-gnu/include"
-            extra_libs: "-L /usr/aarch64-linux-gnu/lib"
 
           - name: macos-x64
-            os: macos-13
+            os: macos-latest
             cc: clang
-            flags: "-Os -DPX_SELFHOST -D_GNU_SOURCE -w -target x86_64-apple-darwin"
             artifact: u-macos-x64
-            ext: ""
-            setup: "brew install pcre2 zlib libsodium libtommath"
+            extra_flags: "-target x86_64-apple-darwin -D_DARWIN_C_SOURCE"
 
           - name: macos-arm64
             os: macos-latest
             cc: clang
-            flags: "-Os -DPX_SELFHOST -D_GNU_SOURCE -w"
             artifact: u-macos-arm64
-            ext: ""
-            setup: "brew install pcre2 zlib libsodium libtommath"
-
-          - name: windows-x64
-            os: ubuntu-latest
-            cc: x86_64-w64-mingw32-gcc
-            flags: "-Os -DPX_SELFHOST -DPXR_NO_SODIUM -D_GNU_SOURCE -w"
-            artifact: u-windows-x64
-            ext: ".exe"
-            setup: |
-              sudo apt-get update
-              sudo apt-get install -y gcc-mingw-w64-x86-64 mingw-w64-tools
-              # Cross-compile zlib for Windows
-              wget -q https://zlib.net/zlib-1.3.1.tar.gz
-              tar xzf zlib-1.3.1.tar.gz && cd zlib-1.3.1
-              CC=x86_64-w64-mingw32-gcc AR=x86_64-w64-mingw32-ar RANLIB=x86_64-w64-mingw32-ranlib \
-                ./configure --static
-              make -j$(nproc) && cd ..
-              # Cross-compile pcre2 for Windows
-              wget -q https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.42/pcre2-10.42.tar.gz
-              tar xzf pcre2-10.42.tar.gz && cd pcre2-10.42
-              CC=x86_64-w64-mingw32-gcc ./configure --host=x86_64-w64-mingw32 --enable-static --disable-shared
-              make -j$(nproc) && cd ..
-            extra_includes: "-I zlib-1.3.1 -I pcre2-10.42/src"
-            extra_libs: "zlib-1.3.1/libz.a pcre2-10.42/.libs/libpcre2-8.a"
+            extra_flags: "-D_DARWIN_C_SOURCE"
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -125,42 +108,38 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: generated-c
+
       - name: Setup
+        if: matrix.setup
         run: ${{ matrix.setup }}
+
       - name: Build libtommath
         run: |
-          if ! command -v pkg-config >/dev/null || ! pkg-config --exists libtommath 2>/dev/null; then
-            git clone --depth 1 https://github.com/libtom/libtommath.git /tmp/ltm
-            cd /tmp/ltm
-            ${{ matrix.cc }} $(echo "${{ matrix.flags }}" | grep -oP '\-target \S+' || true) -O2 -c *.c
-            ar rcs libtommath.a *.o
-            echo "LTM_I=-I /tmp/ltm" >> $GITHUB_ENV
-            echo "LTM_L=/tmp/ltm/libtommath.a" >> $GITHUB_ENV
-          else
-            echo "LTM_I=" >> $GITHUB_ENV
-            echo "LTM_L=-ltommath" >> $GITHUB_ENV
-          fi
+          git clone --depth 1 https://github.com/libtom/libtommath.git /tmp/ltm
+          cd /tmp/ltm
+          ${{ matrix.cc }} ${{ matrix.extra_flags || '' }} -O2 -w -c *.c
+          AR=ar
+          case "${{ matrix.cc }}" in
+            aarch64-linux-gnu-gcc) AR=aarch64-linux-gnu-ar ;;
+          esac
+          $AR rcs libtommath.a *.o
+
       - name: Compile
         run: |
-          INCLUDES="-I U/compiler/u2c/runtime -I selfhost/build $LTM_I ${{ matrix.extra_includes || '' }}"
-          LIBS="$LTM_L -lm ${{ matrix.extra_libs || '' }}"
+          ${{ matrix.cc }} -Os \
+            -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
+            -w -Wno-error=incompatible-pointer-types \
+            ${{ matrix.extra_flags || '' }} \
+            -I U/compiler/u2c/runtime -I selfhost/build -I /tmp/ltm \
+            -o ${{ matrix.artifact }} \
+            selfhost/build/compiler.c \
+            /tmp/ltm/libtommath.a -lm
 
-          # Add system libs unless cross-compiling with explicit libs
-          if ! echo "${{ matrix.flags }}" | grep -q PXR_NO_SODIUM; then
-            LIBS="$LIBS -lsodium" 2>/dev/null || true
-          fi
-          echo "${{ matrix.extra_libs }}" | grep -q pcre2 || LIBS="$LIBS -lpcre2-8"
-          echo "${{ matrix.extra_libs }}" | grep -q libz || LIBS="$LIBS -lz"
-
-          ${{ matrix.cc }} ${{ matrix.flags }} $INCLUDES \
-            -o ${{ matrix.artifact }}${{ matrix.ext }} \
-            selfhost/build/compiler.c $LIBS
-
-          strip ${{ matrix.artifact }}${{ matrix.ext }} 2>/dev/null || true
-          ls -lh ${{ matrix.artifact }}${{ matrix.ext }}
+          strip ${{ matrix.artifact }} 2>/dev/null || true
+          ls -lh ${{ matrix.artifact }}
 
       - name: Smoke test
-        if: "!contains(matrix.cc, 'mingw') && !contains(matrix.cc, 'aarch64')"
+        if: "!contains(matrix.cc, 'aarch64')"
         run: |
           echo 'f main(args: [S]) -> I
           	log("ok")
@@ -169,7 +148,7 @@ jobs:
 
       - name: Package
         run: |
-          tar czf ${{ matrix.artifact }}.tar.gz ${{ matrix.artifact }}${{ matrix.ext }}
+          tar czf ${{ matrix.artifact }}.tar.gz ${{ matrix.artifact }}
           if command -v sha256sum >/dev/null; then
             sha256sum ${{ matrix.artifact }}.tar.gz > ${{ matrix.artifact }}.sha256
           else
@@ -219,14 +198,20 @@ jobs:
           mkdir -p /tmp/cosmocc && cd /tmp/cosmocc
           wget -q https://cosmo.zip/pub/cosmocc/cosmocc.zip && unzip -q cosmocc.zip
           cd $GITHUB_WORKSPACE
-          # libtommath for cosmo
+
           git clone --depth 1 https://github.com/libtom/libtommath.git /tmp/ltm
-          cd /tmp/ltm && /tmp/cosmocc/bin/cosmocc -O2 -c *.c && ar rcs libtommath.a *.o
+          cd /tmp/ltm
+          /tmp/cosmocc/bin/cosmocc -O2 -w -c *.c
+          ar rcs libtommath.a *.o
+          mkdir -p .aarch64 && ar rcs .aarch64/libtommath.a .aarch64/*.o
           cd $GITHUB_WORKSPACE
+
           /tmp/cosmocc/bin/cosmocc -Os \
-            -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -D_GNU_SOURCE -w \
+            -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
+            -D_GNU_SOURCE -w -Wno-error=incompatible-pointer-types \
             -I U/compiler/u2c/runtime -I selfhost/build -I /tmp/ltm \
-            -o u.com selfhost/build/compiler.c /tmp/ltm/libtommath.a -lm -lz
+            -o u.com selfhost/build/compiler.c /tmp/ltm/libtommath.a -lm
+
           ls -lh u.com
       - run: |
           tar czf u-cosmopolitan.tar.gz u.com
@@ -261,13 +246,12 @@ jobs:
 
             Selfhosted native binary — written in U, compiled to C, zero Python at runtime.
 
-            | File | Platform | Libs |
-            |------|----------|------|
-            | `u-linux-x64` | Linux x86_64 | Full |
-            | `u-linux-arm64` | Linux aarch64 | Full (cross-compiled deps) |
-            | `u-macos-universal` | macOS Intel + Apple Silicon | Full |
-            | `u-windows-x64.exe` | Windows x86_64 | Full (MinGW, no libsodium) |
-            | `u.com` | All platforms | Cosmopolitan APE |
+            | File | Platform |
+            |------|----------|
+            | `u-linux-x64` | Linux x86_64 |
+            | `u-linux-arm64` | Linux aarch64 |
+            | `u-macos-universal` | macOS Intel + Apple Silicon |
+            | `u.com` | Any OS (Cosmopolitan APE) |
 
             ```bash
             tar xzf u-linux-x64.tar.gz && chmod +x u-linux-x64
