@@ -8186,7 +8186,7 @@ def _resolve_import(module: str, base_dir: str):
             return c
     # Fall back to the stdlib directory so transpiled files outside the
     # stdlib tree can still resolve standard-library imports.
-    _stdlib = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'stdlib')
+    _stdlib = os.environ.get('U_STDLIB_DIR') or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'stdlib')
     if os.path.isdir(_stdlib):
         if '/' in mm or '.' in mm:
             sc = os.path.join(_stdlib, mm.replace('.', os.sep)) + '.u'
