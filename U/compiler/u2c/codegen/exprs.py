@@ -1780,7 +1780,13 @@ class ExprCodegen:
                     # void* causes "member X in something not a structure"
                     # when the lambda body accesses fields on the capture.
                     # UTree* at least allows u_tree_get() fallback.
-                    fields.append(f'UTree* {v};')
+                    # Special case: 'self' in a class method should use the
+                    # class type so struct member accesses compile correctly.
+                    if v == 'self' and self.current_owner_class:
+                        cls = self.current_owner_class
+                        fields.append(f'{cls}* {v};')
+                    else:
+                        fields.append(f'UTree* {v};')
             struct_def = f'struct {struct_name} {{ {" ".join(fields)} }};'
             ExprCodegen._closure_structs.append(struct_def)
 
