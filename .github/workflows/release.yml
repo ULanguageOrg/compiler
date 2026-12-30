@@ -27,7 +27,7 @@ jobs:
           sys.path.insert(0, 'U/compiler')
           os.environ['U_SOURCE_DIR'] = os.path.abspath('U')
           from u2c.cli import main
-          sys.argv = ['u', '--selfhost', 'selfhost/compiler.u', '-o', 'selfhost/build/compiler.c', '--runtime-dir', 'selfhost/build']
+          sys.argv = ['u', 'selfhost/compiler.u', '-o', 'selfhost/build/compiler.c']
           main()
           " 2>&1 || test -f selfhost/build/compiler.c
           wc -l selfhost/build/compiler.c
@@ -133,7 +133,7 @@ jobs:
             -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
             -w -Wno-error=incompatible-pointer-types \
             ${{ matrix.extra_flags || '' }} \
-            -I selfhost/build -I /tmp/ltm \
+            -I _runtime/compiler/u2c/runtime -I selfhost/build -I /tmp/ltm \
             -o ${{ matrix.artifact }} \
             selfhost/build/compiler.c \
             /tmp/ltm/libtommath.a -lm
