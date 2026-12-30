@@ -270,7 +270,9 @@ class CodeGenerator:
 
         # (4) class methods — must precede (5) vtable instances that point to them
         for cname in class_order:
-            cd = self.linter.class_table[cname]
+            cd = self.linter.class_table.get(cname)
+            if cd is None:
+                continue
             for m in cd.members:
                 if m.kind == 'FuncDecl':  # __setup__ IS emitted normally — see emit_constructor's delegation
                     sig = self.linter.class_methods[(cname, m.name)][0]

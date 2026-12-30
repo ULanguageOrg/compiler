@@ -305,6 +305,8 @@ def main(argv: list=None):
     # --no-warn is the long-form alias for -w
     parser.add_argument('--no-warn', action='store_true', default=False,
                         help='Suppress all warnings (same as -w)')
+    parser.add_argument('--force', action='store_true', default=False,
+                        help='Emit C even when type errors are present (errors become warnings)')
     parser.add_argument('--gen-tests', action='store_true',
                         help='Generate capability boundary tests to stdout')
     parser.add_argument('--gen-grants', action='store_true',
@@ -577,8 +579,9 @@ def main(argv: list=None):
         # Combined files get lenient mode — duplicate functions across
         # synthetic modules are expected (codegen_generator and generator
         # share functions from the same Python source).
+        _force = getattr(args, 'force', False) or os.environ.get('U_FORCE_CODEGEN') == '1'
         c_source, errors, warnings = compile_project(
-            proj_files, str(src_path), lenientProject=_is_combined)
+            proj_files, str(src_path), lenientProject=_is_combined or _force)
     else:
         c_source, errors, warnings = transpile(source, str(src_path))
     if errors:

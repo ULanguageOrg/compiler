@@ -162,7 +162,9 @@ def emit_struct(em: Emitter, cname: str, linter: Linter, vtable_classes: Set[str
         emit_mvcc_struct(em, cname, linter)
         return
 
-    cd = linter.class_table[cname]
+    cd = linter.class_table.get(cname)
+    if cd is None:
+        return  # skip undefined base classes (e.g. external PHP classes)
     fields = linter.class_fields.get(cname, {})
     order = linter.class_field_order.get(cname, list(fields.keys()))
     known = set(linter.class_table.keys())
@@ -815,7 +817,9 @@ def emit_prototypes(em: Emitter, linter: Linter, known_classes: Set[str],
                     em.line(f'__attribute__((unused)) static {ccname}* {uname}(UTree* t);')
 
         # methods
-        cd = linter.class_table[cname]
+        cd = linter.class_table.get(cname)
+        if cd is None:
+            continue
         for m in cd.members:
             if m.kind == 'FuncDecl':
                 sig = linter.class_methods[(cname, m.name)][0]
@@ -878,7 +882,10 @@ def emit_constructor(em: Emitter, cname: str, linter: Linter, vtable_classes: Se
         if cname in vtable_classes:
             em.line(f'{ccname}_vtable_init();')
             em.line(f'self->vt = &{ccname}_vtable_instance;')
-        cd = linter.class_table[cname]
+        cd = linter.class_table.get(cname)
+        if cd is None:
+            em.line('return self;')
+            return
         for fname in order:
             em.line(f'{_field_path(linter, cname, fname, "self")} = {fname};')
         if cname in linter.class_event_types:
