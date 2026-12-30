@@ -860,6 +860,557 @@ BINDINGS = {
         ('({ UCapCheckResult _r = ucap_check_event_emit({0}, {1}); '
          'if (!_r.valid) u_throw(U_ERR_USER, _r.error_msg); })', False),
 
+    # ══════════════════════════════════════════════════════════════════
+    # JSCompat bindings (u_js_compat.h -- JS/Node.js built-in modules)
+    # ══════════════════════════════════════════════════════════════════
+
+    # ── OS module ────────────────────────────────────────────────────
+    ('JsOS', 'hostname'):
+        ('u_js_os_hostname()', True),
+    ('JsOS', 'platform'):
+        ('u_js_strdup(u_js_os_platform())', True),
+    ('JsOS', 'arch'):
+        ('u_js_strdup(u_js_os_arch())', True),
+    ('JsOS', 'type'):
+        ('u_js_strdup(u_js_os_type())', True),
+    ('JsOS', 'release'):
+        ('u_js_os_release()', True),
+    ('JsOS', 'machine'):
+        ('u_js_os_machine()', True),
+    ('JsOS', 'homedir'):
+        ('u_js_os_homedir()', True),
+    ('JsOS', 'tmpdir'):
+        ('u_js_os_tmpdir()', True),
+    ('JsOS', 'cpus_count'):
+        ('(int32_t)u_js_os_cpus_count()', True),
+    ('JsOS', 'totalmem'):
+        ('(int32_t)(u_js_os_totalmem() / (1024 * 1024))', True),
+    ('JsOS', 'freemem'):
+        ('(int32_t)(u_js_os_freemem() / (1024 * 1024))', True),
+    ('JsOS', 'uptime'):
+        ('u_js_os_uptime()', True),
+    ('JsOS', 'endianness'):
+        ('u_js_strdup(u_js_os_endianness())', True),
+    ('JsOS', 'username'):
+        ('u_js_os_username()', True),
+    ('JsOS', 'shell'):
+        ('u_js_os_shell()', True),
+    ('JsOS', 'loadavg_1'):
+        ('u_js_os_loadavg_1()', True),
+    ('JsOS', 'loadavg_5'):
+        ('u_js_os_loadavg_5()', True),
+    ('JsOS', 'loadavg_15'):
+        ('u_js_os_loadavg_15()', True),
+    ('JsOS', 'available_parallelism'):
+        ('(int32_t)u_js_os_available_parallelism()', True),
+
+    # ── Path module ──────────────────────────────────────────────────
+    ('JsPath', 'normalize'):
+        ('u_js_path_normalize({0})', True),
+    ('JsPath', 'join2'):
+        ('u_js_path_join2({0}, {1})', True),
+    ('JsPath', 'resolve2'):
+        ('u_js_path_resolve2({0}, {1})', True),
+    ('JsPath', 'isAbsolute'):
+        ('(u_js_path_is_absolute({0}) ? 1 : 0)', True),
+    ('JsPath', 'basename'):
+        ('u_js_path_basename({0}, {1})', True),
+    ('JsPath', 'dirname'):
+        ('u_js_path_dirname({0})', True),
+    ('JsPath', 'extname'):
+        ('u_js_path_extname({0})', True),
+    ('JsPath', 'relative'):
+        ('u_js_path_relative({0}, {1})', True),
+
+    # ── FS module (synchronous) ──────────────────────────────────────
+    ('JsFS', 'readFileSync'):
+        ('({ char* _r = u_js_fs_read_file_sync({0}); _r ? _r : u_js_strdup(""); })', True),
+    ('JsFS', 'writeFileSync'):
+        ('((void)u_js_fs_write_file_sync({0}, {1}, strlen({1})))', False),
+    ('JsFS', 'appendFileSync'):
+        ('((void)u_js_fs_append_file_sync({0}, {1}, strlen({1})))', False),
+    ('JsFS', 'existsSync'):
+        ('(u_js_fs_exists_sync({0}) ? 1 : 0)', True),
+    ('JsFS', 'mkdirSync'):
+        ('((void)u_js_fs_mkdir_sync({0}, 1))', False),
+    ('JsFS', 'unlinkSync'):
+        ('((void)u_js_fs_unlink_sync({0}))', False),
+    ('JsFS', 'renameSync'):
+        ('((void)u_js_fs_rename_sync({0}, {1}))', False),
+    ('JsFS', 'chmodSync'):
+        ('((void)u_js_fs_chmod_sync({0}, (int)({1})))', False),
+    ('JsFS', 'copyFileSync'):
+        ('((void)u_js_fs_copy_file_sync({0}, {1}))', False),
+    ('JsFS', 'realpathSync'):
+        ('u_js_fs_realpath_sync({0})', True),
+    ('JsFS', 'truncateSync'):
+        ('((void)u_js_fs_truncate_sync({0}, (int64_t)({1})))', False),
+
+    # ── Child process module ─────────────────────────────────────────
+    ('JsChildProcess', 'execSync'):
+        ('u_js_exec_sync({0})', True),
+
+    # ── URL module ───────────────────────────────────────────────────
+    # URL parsing returns individual fields; the caller assembles the struct.
+    ('JsURL', 'parse_hostname'):
+        ('({ UJsUrl _u = u_js_url_parse({0}); char* _r = _u.hostname; '
+         'free(_u.href); free(_u.protocol); free(_u.port); free(_u.pathname); '
+         'free(_u.search); free(_u.hash); free(_u.origin); free(_u.host); '
+         'free(_u.username); free(_u.password); _r; })', True),
+    ('JsURL', 'parse_protocol'):
+        ('({ UJsUrl _u = u_js_url_parse({0}); char* _r = _u.protocol; '
+         'free(_u.href); free(_u.hostname); free(_u.port); free(_u.pathname); '
+         'free(_u.search); free(_u.hash); free(_u.origin); free(_u.host); '
+         'free(_u.username); free(_u.password); _r; })', True),
+    ('JsURL', 'parse_pathname'):
+        ('({ UJsUrl _u = u_js_url_parse({0}); char* _r = _u.pathname; '
+         'free(_u.href); free(_u.hostname); free(_u.protocol); free(_u.port); '
+         'free(_u.search); free(_u.hash); free(_u.origin); free(_u.host); '
+         'free(_u.username); free(_u.password); _r; })', True),
+    ('JsURL', 'parse_search'):
+        ('({ UJsUrl _u = u_js_url_parse({0}); char* _r = _u.search; '
+         'free(_u.href); free(_u.hostname); free(_u.protocol); free(_u.port); '
+         'free(_u.pathname); free(_u.hash); free(_u.origin); free(_u.host); '
+         'free(_u.username); free(_u.password); _r; })', True),
+    ('JsURL', 'parse_hash'):
+        ('({ UJsUrl _u = u_js_url_parse({0}); char* _r = _u.hash; '
+         'free(_u.href); free(_u.hostname); free(_u.protocol); free(_u.port); '
+         'free(_u.pathname); free(_u.search); free(_u.origin); free(_u.host); '
+         'free(_u.username); free(_u.password); _r; })', True),
+    ('JsURL', 'parse_port'):
+        ('({ UJsUrl _u = u_js_url_parse({0}); char* _r = _u.port; '
+         'free(_u.href); free(_u.hostname); free(_u.protocol); '
+         'free(_u.pathname); free(_u.search); free(_u.hash); free(_u.origin); '
+         'free(_u.host); free(_u.username); free(_u.password); _r; })', True),
+    ('JsURL', 'parse_origin'):
+        ('({ UJsUrl _u = u_js_url_parse({0}); char* _r = _u.origin; '
+         'free(_u.href); free(_u.hostname); free(_u.protocol); free(_u.port); '
+         'free(_u.pathname); free(_u.search); free(_u.hash); '
+         'free(_u.host); free(_u.username); free(_u.password); _r; })', True),
+    ('JsURL', 'parse_host'):
+        ('({ UJsUrl _u = u_js_url_parse({0}); char* _r = _u.host; '
+         'free(_u.href); free(_u.hostname); free(_u.protocol); free(_u.port); '
+         'free(_u.pathname); free(_u.search); free(_u.hash); free(_u.origin); '
+         'free(_u.username); free(_u.password); _r; })', True),
+
+    # ── Util module ──────────────────────────────────────────────────
+    ('JsUtil', 'inspect'):
+        ('u_js_util_inspect({0})', True),
+
+    # ── String methods (JS-specific) ─────────────────────────────────
+    ('JsString', 'padStart'):
+        ('u_js_str_pad_start({0}, (int)({1}), {2})', True),
+    ('JsString', 'padEnd'):
+        ('u_js_str_pad_end({0}, (int)({1}), {2})', True),
+    ('JsString', 'repeat'):
+        ('u_js_str_repeat({0}, (int)({1}))', True),
+    ('JsString', 'replaceAll'):
+        ('u_js_str_replace_all({0}, {1}, {2})', True),
+    ('JsString', 'trimStart'):
+        ('u_js_str_trim_start({0})', True),
+    ('JsString', 'trimEnd'):
+        ('u_js_str_trim_end({0})', True),
+    ('JsString', 'at'):
+        ('({ char* _r = u_js_str_at({0}, (int)({1})); _r ? _r : u_js_strdup(""); })', True),
+    ('JsString', 'codePointAt'):
+        ('(int32_t)u_js_str_code_point_at({0}, (int)({1}))', True),
+    ('JsString', 'localeCompare'):
+        ('(int32_t)u_js_str_locale_compare({0}, {1})', True),
+
+    # ── Buffer methods (C-level for performance) ─────────────────────
+    ('JsBuffer', 'toHex'):
+        ('u_js_buffer_to_hex((const uint8_t*)u_bytes_data({0}), u_bytes_len({0}))', True),
+    ('JsBuffer', 'toBase64'):
+        ('u_js_buffer_to_base64((const uint8_t*)u_bytes_data({0}), u_bytes_len({0}))', True),
+    ('JsBuffer', 'compare'):
+        ('(int32_t)u_js_buffer_compare('
+         '(const uint8_t*)u_bytes_data({0}), u_bytes_len({0}), '
+         '(const uint8_t*)u_bytes_data({1}), u_bytes_len({1}))', True),
+    ('JsBuffer', 'indexOf'):
+        ('(int32_t)u_js_buffer_index_of('
+         '(const uint8_t*)u_bytes_data({0}), u_bytes_len({0}), '
+         '(uint8_t)({1}), (size_t)({2}))', True),
+    ('JsBuffer', 'readU16BE'):
+        ('(int32_t)u_js_read_u16be((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readU16LE'):
+        ('(int32_t)u_js_read_u16le((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readU32BE'):
+        ('(int32_t)u_js_read_u32be((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readU32LE'):
+        ('(int32_t)u_js_read_u32le((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readI16BE'):
+        ('(int32_t)u_js_read_i16be((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readI16LE'):
+        ('(int32_t)u_js_read_i16le((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readI32BE'):
+        ('(int32_t)u_js_read_i32be((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readI32LE'):
+        ('(int32_t)u_js_read_i32le((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readFloatBE'):
+        ('(double)u_js_read_float_be((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readFloatLE'):
+        ('(double)u_js_read_float_le((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readDoubleBE'):
+        ('u_js_read_double_be((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+    ('JsBuffer', 'readDoubleLE'):
+        ('u_js_read_double_le((const uint8_t*)u_bytes_data({0}) + ({1}))', True),
+
+    # ── Crypto module ────────────────────────────────────────────────
+    ('JsCrypto', 'timingSafeEqual'):
+        ('(u_js_timing_safe_equal('
+         '(const uint8_t*)u_bytes_data({0}), '
+         '(const uint8_t*)u_bytes_data({1}), u_bytes_len({0})) ? 1 : 0)', True),
+    ('JsCrypto', 'randomUUID'):
+        ('u_js_random_uuid()', True),
+    ('JsCrypto', 'randomInt'):
+        ('(int32_t)u_js_random_int((int32_t)({0}), (int32_t)({1}))', True),
+
+    # ── Global functions ─────────────────────────────────────────────
+    ('JsGlobals', 'parseInt'):
+        ('(int32_t)u_js_parse_int({0}, (int)({1}))', True),
+    ('JsGlobals', 'parseFloat'):
+        ('u_js_parse_float({0})', True),
+    ('JsGlobals', 'encodeURIComponent'):
+        ('u_js_encode_uri_component({0})', True),
+    ('JsGlobals', 'decodeURIComponent'):
+        ('u_js_decode_uri_component({0})', True),
+    ('JsGlobals', 'btoa'):
+        ('u_js_btoa({0})', True),
+    ('JsGlobals', 'atob'):
+        ('u_js_atob({0})', True),
+    ('JsGlobals', 'isNaN'):
+        ('(u_js_is_nan((double)({0})) ? 1 : 0)', True),
+    ('JsGlobals', 'isFinite'):
+        ('(u_js_is_finite((double)({0})) ? 1 : 0)', True),
+
+    # ── Number module ────────────────────────────────────────────────
+    ('JsNumber', 'toString'):
+        ('u_js_number_to_string((int32_t)({0}), (int)({1}))', True),
+    ('JsNumber', 'toFixed'):
+        ('u_js_number_to_fixed((double)({0}), (int)({1}))', True),
+
+    # ── Date module ──────────────────────────────────────────────────
+    ('JsDate', 'now'):
+        ('u_js_date_now()', True),
+    ('JsDate', 'toISOString'):
+        ('u_js_date_to_iso((double)({0}))', True),
+    ('JsDate', 'UTC'):
+        ('u_js_date_utc((int)({0}), (int)({1}), (int)({2}), '
+         '(int)({3}), (int)({4}), (int)({5}))', True),
+    ('JsDate', 'parse'):
+        ('u_js_date_parse({0})', True),
+
+    # ── Process module ───────────────────────────────────────────────
+    ('NodeProcess', 'cwd'):
+        ('u_js_process_cwd()', True),
+    ('NodeProcess', 'env_get'):
+        ('({ char* _v = u_js_process_env_get({0}); _v ? _v : u_js_strdup(""); })', True),
+    ('NodeProcess', 'pid'):
+        ('(int32_t)u_js_process_pid()', True),
+    ('NodeProcess', 'ppid'):
+        ('(int32_t)u_js_process_ppid()', True),
+    ('NodeProcess', 'platform'):
+        ('u_js_strdup(u_js_os_platform())', True),
+    ('NodeProcess', 'arch'):
+        ('u_js_strdup(u_js_os_arch())', True),
+    ('NodeProcess', 'uptime'):
+        ('u_js_process_uptime()', True),
+
+    # ── Performance module ───────────────────────────────────────────
+    ('JsPerformance', 'now'):
+        ('u_js_performance_now()', True),
+
+    # ── Math (JS-specific edge cases via C builtins) ─────────────────
+    ('JsMath', 'sign'):
+        ('u_js_math_sign((double)({0}))', True),
+    ('JsMath', 'trunc'):
+        ('u_js_math_trunc((double)({0}))', True),
+    ('JsMath', 'cbrt'):
+        ('u_js_math_cbrt((double)({0}))', True),
+    ('JsMath', 'log2'):
+        ('u_js_math_log2((double)({0}))', True),
+    ('JsMath', 'log10'):
+        ('u_js_math_log10((double)({0}))', True),
+    ('JsMath', 'log1p'):
+        ('u_js_math_log1p((double)({0}))', True),
+    ('JsMath', 'expm1'):
+        ('u_js_math_expm1((double)({0}))', True),
+    ('JsMath', 'hypot'):
+        ('u_js_math_hypot((double)({0}), (double)({1}))', True),
+    ('JsMath', 'fround'):
+        ('u_js_math_fround((double)({0}))', True),
+    ('JsMath', 'clz32'):
+        ('(int32_t)u_js_math_clz32((int32_t)({0}))', True),
+    ('JsMath', 'imul'):
+        ('(int32_t)u_js_math_imul((int32_t)({0}), (int32_t)({1}))', True),
+    ('JsMath', 'random'):
+        ('u_js_math_random()', True),
+
+    # ── JSON helpers ─────────────────────────────────────────────────
+    ('JsJSON', 'stringify_str'):
+        ('u_js_json_stringify_string({0})', True),
+
+    # ── StructuredClone ──────────────────────────────────────────────
+    ('JsStructuredClone', 'clone_string'):
+        ('u_js_structured_clone_str({0})', True),
+
+    # ══════════════════════════════════════════════════════════════════
+    # PyCompat bindings (u_py_compat.h — Python stdlib C-backed layer)
+    # ══════════════════════════════════════════════════════════════════
+
+    # ── builtins ─────────────────────────────────────────────────────
+    ('PyCompat', 'abs_int'):     ('upy_abs_int({0})', True),
+    ('PyCompat', 'abs_float'):   ('upy_abs_float({0})', True),
+    ('PyCompat', 'divmod'):
+        ('({ UPyDivmod _r = upy_divmod({0}, {1}); '
+         'Py_DivmodResult__new(_r.quotient, _r.remainder); })', True),
+    ('PyCompat', 'pow_int'):     ('upy_pow_int({0}, {1})', True),
+    ('PyCompat', 'pow_float'):   ('upy_pow_float({0}, {1})', True),
+    ('PyCompat', 'pow_mod'):     ('upy_pow_mod({0}, {1}, {2})', True),
+    ('PyCompat', 'round'):       ('upy_round({0})', True),
+    ('PyCompat', 'round_to'):    ('upy_round_to({0}, {1})', True),
+    ('PyCompat', 'bin'):         ('upy_bin({0})', True),
+    ('PyCompat', 'hex'):         ('upy_hex({0})', True),
+    ('PyCompat', 'oct'):         ('upy_oct({0})', True),
+    ('PyCompat', 'chr'):         ('upy_chr({0})', True),
+    ('PyCompat', 'ord'):         ('upy_ord({0})', True),
+    ('PyCompat', 'len_str'):     ('upy_len_str({0})', True),
+    ('PyCompat', 'max_int'):     ('upy_max_int({0}, {1})', True),
+    ('PyCompat', 'min_int'):     ('upy_min_int({0}, {1})', True),
+    ('PyCompat', 'max_float'):   ('upy_max_float({0}, {1})', True),
+    ('PyCompat', 'min_float'):   ('upy_min_float({0}, {1})', True),
+    ('PyCompat', 'isinstance'):  ('(upy_isinstance({0}, {1}) ? 1 : 0)', True),
+
+    # ── math ─────────────────────────────────────────────────────────
+    ('PyCompat', 'math_sqrt'):      ('upy_math_sqrt({0})', True),
+    ('PyCompat', 'math_exp'):       ('upy_math_exp({0})', True),
+    ('PyCompat', 'math_log'):       ('upy_math_log({0})', True),
+    ('PyCompat', 'math_log2'):      ('upy_math_log2({0})', True),
+    ('PyCompat', 'math_log10'):     ('upy_math_log10({0})', True),
+    ('PyCompat', 'math_log1p'):     ('upy_math_log1p({0})', True),
+    ('PyCompat', 'math_expm1'):     ('upy_math_expm1({0})', True),
+    ('PyCompat', 'math_floor'):     ('upy_math_floor({0})', True),
+    ('PyCompat', 'math_ceil'):      ('upy_math_ceil({0})', True),
+    ('PyCompat', 'math_trunc'):     ('upy_math_trunc({0})', True),
+    ('PyCompat', 'math_fabs'):      ('upy_math_fabs({0})', True),
+    ('PyCompat', 'math_sin'):       ('upy_math_sin({0})', True),
+    ('PyCompat', 'math_cos'):       ('upy_math_cos({0})', True),
+    ('PyCompat', 'math_tan'):       ('upy_math_tan({0})', True),
+    ('PyCompat', 'math_asin'):      ('upy_math_asin({0})', True),
+    ('PyCompat', 'math_acos'):      ('upy_math_acos({0})', True),
+    ('PyCompat', 'math_atan'):      ('upy_math_atan({0})', True),
+    ('PyCompat', 'math_atan2'):     ('upy_math_atan2({0}, {1})', True),
+    ('PyCompat', 'math_sinh'):      ('upy_math_sinh({0})', True),
+    ('PyCompat', 'math_cosh'):      ('upy_math_cosh({0})', True),
+    ('PyCompat', 'math_tanh'):      ('upy_math_tanh({0})', True),
+    ('PyCompat', 'math_asinh'):     ('upy_math_asinh({0})', True),
+    ('PyCompat', 'math_acosh'):     ('upy_math_acosh({0})', True),
+    ('PyCompat', 'math_atanh'):     ('upy_math_atanh({0})', True),
+    ('PyCompat', 'math_factorial'): ('upy_math_factorial({0})', True),
+    ('PyCompat', 'math_gcd'):       ('upy_math_gcd({0}, {1})', True),
+    ('PyCompat', 'math_lcm'):       ('upy_math_lcm({0}, {1})', True),
+    ('PyCompat', 'math_comb'):      ('upy_math_comb({0}, {1})', True),
+    ('PyCompat', 'math_perm'):      ('upy_math_perm({0}, {1})', True),
+    ('PyCompat', 'math_isnan'):     ('(upy_math_isnan({0}) ? 1 : 0)', True),
+    ('PyCompat', 'math_isinf'):     ('(upy_math_isinf({0}) ? 1 : 0)', True),
+    ('PyCompat', 'math_isfinite'):  ('(upy_math_isfinite({0}) ? 1 : 0)', True),
+    ('PyCompat', 'math_copysign'):  ('upy_math_copysign({0}, {1})', True),
+    ('PyCompat', 'math_fmod'):      ('upy_math_fmod({0}, {1})', True),
+    ('PyCompat', 'math_hypot'):     ('upy_math_hypot({0}, {1})', True),
+    ('PyCompat', 'math_degrees'):   ('upy_math_degrees({0})', True),
+    ('PyCompat', 'math_radians'):   ('upy_math_radians({0})', True),
+    ('PyCompat', 'math_ldexp'):     ('upy_math_ldexp({0}, (int)({1}))', True),
+    ('PyCompat', 'math_cbrt'):      ('upy_math_cbrt({0})', True),
+    ('PyCompat', 'math_isqrt'):     ('upy_math_isqrt({0})', True),
+    ('PyCompat', 'math_modf_frac'):
+        ('({ UPyModf _r = upy_math_modf({0}); _r.fractional; })', True),
+    ('PyCompat', 'math_modf_int'):
+        ('({ UPyModf _r = upy_math_modf({0}); _r.integer; })', True),
+    ('PyCompat', 'math_frexp_m'):
+        ('({ UPyFrexp _r = upy_math_frexp({0}); _r.mantissa; })', True),
+    ('PyCompat', 'math_frexp_e'):
+        ('({ UPyFrexp _r = upy_math_frexp({0}); (int32_t)_r.exponent; })', True),
+
+    # ── os ───────────────────────────────────────────────────────────
+    ('PyCompat', 'os_getcwd'):     ('upy_os_getcwd()', True),
+    ('PyCompat', 'os_chdir'):      ('((void)upy_os_chdir({0}))', False),
+    ('PyCompat', 'os_mkdir'):      ('((void)upy_os_mkdir({0}, 0755))', False),
+    ('PyCompat', 'os_makedirs'):   ('((void)upy_os_makedirs({0}, 0755))', False),
+    ('PyCompat', 'os_rmdir'):      ('((void)upy_os_rmdir({0}))', False),
+    ('PyCompat', 'os_remove'):     ('((void)upy_os_remove({0}))', False),
+    ('PyCompat', 'os_rename'):     ('((void)upy_os_rename({0}, {1}))', False),
+    ('PyCompat', 'os_stat'):
+        ('({ UPyStatResult _s = upy_os_stat({0}); '
+         'Py_StatResult__new((int32_t)_s.size, (int32_t)_s.mtime, '
+         '(int32_t)_s.mode, _s.is_dir, _s.is_file); })', True),
+    ('PyCompat', 'os_getenv'):     ('upy_os_getenv({0})', True),
+    ('PyCompat', 'os_putenv'):     ('((void)upy_os_putenv({0}, {1}))', False),
+    ('PyCompat', 'os_getpid'):     ('(int32_t)upy_os_getpid()', True),
+    ('PyCompat', 'os_getppid'):    ('(int32_t)upy_os_getppid()', True),
+    ('PyCompat', 'os_kill'):       ('((void)upy_os_kill((int)({0}), (int)({1})))', False),
+    ('PyCompat', 'os_system'):     ('(int32_t)upy_os_system({0})', True),
+    ('PyCompat', 'os_cpu_count'):  ('(int32_t)upy_os_cpu_count()', True),
+
+    # ── os.path ──────────────────────────────────────────────────────
+    ('PyCompat', 'path_join'):       ('upy_path_join({0}, {1})', True),
+    ('PyCompat', 'path_join3'):      ('upy_path_join_n(3, {0}, {1}, {2})', True),
+    ('PyCompat', 'path_exists'):     ('(upy_path_exists({0}) ? 1 : 0)', True),
+    ('PyCompat', 'path_isfile'):     ('(upy_path_isfile({0}) ? 1 : 0)', True),
+    ('PyCompat', 'path_isdir'):      ('(upy_path_isdir({0}) ? 1 : 0)', True),
+    ('PyCompat', 'path_islink'):     ('(upy_path_islink({0}) ? 1 : 0)', True),
+    ('PyCompat', 'path_basename'):   ('upy_path_basename({0})', True),
+    ('PyCompat', 'path_dirname'):    ('upy_path_dirname({0})', True),
+    ('PyCompat', 'path_splitext_root'): ('upy_path_splitext_root({0})', True),
+    ('PyCompat', 'path_splitext_ext'):  ('upy_path_splitext_ext({0})', True),
+    ('PyCompat', 'path_abspath'):    ('upy_path_abspath({0})', True),
+    ('PyCompat', 'path_realpath'):   ('upy_path_realpath({0})', True),
+    ('PyCompat', 'path_expanduser'): ('upy_path_expanduser({0})', True),
+    ('PyCompat', 'path_getsize'):    ('(int32_t)upy_path_getsize({0})', True),
+    ('PyCompat', 'path_getmtime'):   ('(int32_t)upy_path_getmtime({0})', True),
+    ('PyCompat', 'path_normpath'):   ('upy_path_normpath({0})', True),
+
+    # ── hashlib ──────────────────────────────────────────────────────
+    ('PyCompat', 'hashlib_md5'):
+        ('upy_hashlib_md5((const unsigned char*){0}, strlen({0}))', True),
+    ('PyCompat', 'hashlib_sha1'):
+        ('upy_hashlib_sha1((const unsigned char*){0}, strlen({0}))', True),
+    ('PyCompat', 'hashlib_sha256'):
+        ('upy_hashlib_sha256((const unsigned char*){0}, strlen({0}))', True),
+    ('PyCompat', 'hashlib_sha512'):
+        ('upy_hashlib_sha512((const unsigned char*){0}, strlen({0}))', True),
+    ('PyCompat', 'hashlib_pbkdf2'):
+        ('upy_hashlib_pbkdf2_hmac({0}, '
+         '(const unsigned char*){1}, strlen({1}), '
+         '(const unsigned char*){2}, strlen({2}), '
+         '(int)({3}), (int)({4}))', True),
+
+    # ── base64 ───────────────────────────────────────────────────────
+    ('PyCompat', 'b64encode'):
+        ('upy_b64_encode((const unsigned char*){0}, strlen({0}))', True),
+    ('PyCompat', 'b64decode'):
+        ('({ size_t _n; unsigned char* _d = upy_b64_decode({0}, &_n); '
+         '(char*)_d; })', True),
+    ('PyCompat', 'b64_urlsafe_encode'):
+        ('upy_b64_urlsafe_encode((const unsigned char*){0}, strlen({0}))', True),
+    ('PyCompat', 'b64_urlsafe_decode'):
+        ('({ size_t _n; unsigned char* _d = upy_b64_urlsafe_decode({0}, &_n); '
+         '(char*)_d; })', True),
+    ('PyCompat', 'b32encode'):
+        ('upy_b32_encode((const unsigned char*){0}, strlen({0}))', True),
+    ('PyCompat', 'b32decode'):
+        ('({ size_t _n; unsigned char* _d = upy_b32_decode({0}, &_n); '
+         '(char*)_d; })', True),
+
+    # ── json ─────────────────────────────────────────────────────────
+    ('PyCompat', 'json_dumps_str'):   ('upy_json_dumps_str({0})', True),
+    ('PyCompat', 'json_dumps_int'):   ('upy_json_dumps_int({0})', True),
+    ('PyCompat', 'json_dumps_float'): ('upy_json_dumps_float({0})', True),
+
+    # ── re ───────────────────────────────────────────────────────────
+    ('PyCompat', 're_match'):
+        ('({ UPyReMatch* _m = upy_re_match({0}, {1}); '
+         '_m ? _m->full : NULL; })', True),
+    ('PyCompat', 're_search'):
+        ('({ UPyReMatch* _m = upy_re_search({0}, {1}); '
+         '_m ? _m->full : NULL; })', True),
+    ('PyCompat', 're_sub'):       ('upy_re_sub({0}, {1}, {2})', True),
+    ('PyCompat', 're_escape'):    ('upy_re_escape({0})', True),
+
+    # ── datetime ─────────────────────────────────────────────────────
+    ('PyCompat', 'dt_from_ts'):
+        ('({ UPyDateTime _d = upy_dt_from_timestamp({0}); '
+         'Py_DateTime__new(_d.year, _d.month, _d.day, '
+         '_d.hour, _d.minute, _d.second, 0); })', True),
+    ('PyCompat', 'dt_localtime'):
+        ('({ UPyDateTime _d = upy_dt_localtime({0}); '
+         'Py_DateTime__new(_d.year, _d.month, _d.day, '
+         '_d.hour, _d.minute, _d.second, 0); })', True),
+    ('PyCompat', 'dt_strftime'):  ('upy_dt_strftime({0}, {1})', True),
+    ('PyCompat', 'dt_strptime'):  ('upy_dt_strptime({0}, {1})', True),
+
+    # ── subprocess ───────────────────────────────────────────────────
+    ('PyCompat', 'subprocess_run'):
+        ('({ UPyCompletedProcess _p = upy_subprocess_run({0}); '
+         'Py_CompletedProcess__new(_p.returncode, '
+         '_p.out ? _p.out : "", _p.err ? _p.err : "", '
+         'u_list_new_str(0)); })', True),
+
+    # ── time ─────────────────────────────────────────────────────────
+    ('PyCompat', 'time_time'):       ('upy_time_time()', True),
+    ('PyCompat', 'time_sleep'):      ('((void)upy_time_sleep({0}))', False),
+    ('PyCompat', 'time_monotonic'):  ('upy_time_monotonic()', True),
+    ('PyCompat', 'time_perf'):       ('upy_time_perf_counter()', True),
+
+    # ── random ───────────────────────────────────────────────────────
+    ('PyCompat', 'random_randint'):  ('upy_random_randint({0}, {1})', True),
+    ('PyCompat', 'random_random'):   ('upy_random_random()', True),
+    ('PyCompat', 'random_uniform'):  ('upy_random_uniform({0}, {1})', True),
+
+    # ── shutil ───────────────────────────────────────────────────────
+    ('PyCompat', 'shutil_copy'):     ('(int32_t)upy_shutil_copy({0}, {1})', True),
+    ('PyCompat', 'shutil_copytree'): ('(int32_t)upy_shutil_copytree({0}, {1})', True),
+    ('PyCompat', 'shutil_rmtree'):   ('(int32_t)upy_shutil_rmtree({0})', True),
+    ('PyCompat', 'shutil_move'):     ('(int32_t)upy_shutil_move({0}, {1})', True),
+    ('PyCompat', 'shutil_which'):    ('upy_shutil_which({0})', True),
+
+    # ── tempfile ─────────────────────────────────────────────────────
+    ('PyCompat', 'tempfile_gettempdir'): ('upy_tempfile_gettempdir()', True),
+    ('PyCompat', 'tempfile_mkdtemp'):    ('upy_tempfile_mkdtemp({0})', True),
+
+    # ── socket ───────────────────────────────────────────────────────
+    ('PyCompat', 'socket_create'):     ('(int32_t)upy_socket_create({0}, {1}, {2})', True),
+    ('PyCompat', 'socket_bind'):       ('(int32_t)upy_socket_bind({0}, {1}, {2})', True),
+    ('PyCompat', 'socket_listen'):     ('(int32_t)upy_socket_listen({0}, {1})', True),
+    ('PyCompat', 'socket_accept'):     ('(int32_t)upy_socket_accept({0})', True),
+    ('PyCompat', 'socket_connect'):    ('(int32_t)upy_socket_connect({0}, {1}, {2})', True),
+    ('PyCompat', 'socket_send'):       ('(int32_t)upy_socket_send({0}, {1}, strlen({1}))', True),
+    ('PyCompat', 'socket_recv'):
+        ('({ char _b[65536]; ssize_t _n = upy_socket_recv({0}, _b, (size_t)({1})); '
+         '_n > 0 ? ((_b[_n] = 0), upy_strdup(_b)) : upy_strdup(""); })', True),
+    ('PyCompat', 'socket_close'):      ('((void)upy_socket_close({0}))', False),
+    ('PyCompat', 'socket_gethostname'):('upy_socket_gethostname()', True),
+
+    # ── struct ───────────────────────────────────────────────────────
+    ('PyCompat', 'struct_pack_u32be'):
+        ('({ unsigned char _b[4]; upy_struct_pack_u32be((uint32_t)({0}), _b); '
+         'u_bytes_from(_b, 4); })', True),
+    ('PyCompat', 'struct_pack_u32le'):
+        ('({ unsigned char _b[4]; upy_struct_pack_u32le((uint32_t)({0}), _b); '
+         'u_bytes_from(_b, 4); })', True),
+    ('PyCompat', 'struct_pack_u16be'):
+        ('({ unsigned char _b[2]; upy_struct_pack_u16be((uint16_t)({0}), _b); '
+         'u_bytes_from(_b, 2); })', True),
+    ('PyCompat', 'struct_pack_u16le'):
+        ('({ unsigned char _b[2]; upy_struct_pack_u16le((uint16_t)({0}), _b); '
+         'u_bytes_from(_b, 2); })', True),
+
+    # ── sys ──────────────────────────────────────────────────────────
+    ('PyCompat', 'sys_platform'):   ('upy_strdup(upy_sys_platform())', True),
+
+    # ── pathlib ──────────────────────────────────────────────────────
+    ('PyCompat', 'pathlib_name'):       ('upy_pathlib_name({0})', True),
+    ('PyCompat', 'pathlib_stem'):       ('upy_pathlib_stem({0})', True),
+    ('PyCompat', 'pathlib_suffix'):     ('upy_pathlib_suffix({0})', True),
+    ('PyCompat', 'pathlib_parent'):     ('upy_pathlib_parent({0})', True),
+    ('PyCompat', 'pathlib_read_text'):  ('upy_pathlib_read_text({0})', True),
+    ('PyCompat', 'pathlib_write_text'): ('((void)upy_pathlib_write_text({0}, {1}))', False),
+
+    # ── io ───────────────────────────────────────────────────────────
+    ('PyCompat', 'stringio_new'):      ('(void*)upy_stringio_new({0})', True),
+    ('PyCompat', 'stringio_write'):    ('(int32_t)upy_stringio_write((UPyStringIO*){0}, {1})', True),
+    ('PyCompat', 'stringio_read'):     ('upy_stringio_read((UPyStringIO*){0}, {1})', True),
+    ('PyCompat', 'stringio_getvalue'): ('upy_stringio_getvalue((UPyStringIO*){0})', True),
+    ('PyCompat', 'stringio_seek'):     ('((void)upy_stringio_seek((UPyStringIO*){0}, (size_t)({1})))', False),
+    ('PyCompat', 'stringio_tell'):     ('(int32_t)upy_stringio_tell((UPyStringIO*){0})', True),
+    ('PyCompat', 'stringio_close'):    ('((void)upy_stringio_close((UPyStringIO*){0}))', False),
+
+    # ── glob ─────────────────────────────────────────────────────────
+    ('PyCompat', 'glob'):
+        ('({ int _n; char** _r = upy_glob({0}, &_n); '
+         'UList_str* _out = u_list_new_str(_n > 0 ? _n : 1); '
+         'for (int _i = 0; _i < _n; _i++) u_list_push_str(_out, _r[_i]); '
+         'if (_r) free(_r); (UList_str*)_out; })', True),
+
 }
 
 
