@@ -59,9 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: generated-c
-          path: |
-            selfhost/build/
-            U/compiler/u2c/runtime/
+          path: selfhost/build/
 
   # ── Native builds ────────────────────────────────────────────────
   #
@@ -105,6 +103,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ULanguageOrg/runtime
+          path: _runtime
       - uses: actions/download-artifact@v4
         with:
           name: generated-c
@@ -130,7 +132,7 @@ jobs:
             -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
             -w -Wno-error=incompatible-pointer-types \
             ${{ matrix.extra_flags || '' }} \
-            -I U/compiler/u2c/runtime -I selfhost/build -I /tmp/ltm \
+            -I _runtime/compiler/u2c/runtime -I selfhost/build -I /tmp/ltm \
             -o ${{ matrix.artifact }} \
             selfhost/build/compiler.c \
             /tmp/ltm/libtommath.a -lm
@@ -191,6 +193,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ULanguageOrg/runtime
+          path: _runtime
       - uses: actions/download-artifact@v4
         with: { name: generated-c }
       - name: Build
@@ -209,7 +215,7 @@ jobs:
           /tmp/cosmocc/bin/cosmocc -Os \
             -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
             -D_GNU_SOURCE -w -Wno-error=incompatible-pointer-types \
-            -I U/compiler/u2c/runtime -I selfhost/build -I /tmp/ltm \
+            -I _runtime/compiler/u2c/runtime -I selfhost/build -I /tmp/ltm \
             -o u.com selfhost/build/compiler.c /tmp/ltm/libtommath.a -lm
 
           ls -lh u.com
