@@ -133,7 +133,7 @@ jobs:
             -DPX_SELFHOST -DPXR_NO_SODIUM -DPXR_NO_PCRE2 -DPXR_NO_ZLIB \
             -w -Wno-error=incompatible-pointer-types \
             ${{ matrix.extra_flags || '' }} \
-            -I _runtime/compiler/u2c/runtime -I selfhost/build -I /tmp/ltm \
+            -I selfhost/build -I /tmp/ltm \
             -o ${{ matrix.artifact }} \
             selfhost/build/compiler.c \
             /tmp/ltm/libtommath.a -lm
