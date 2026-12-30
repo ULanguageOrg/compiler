@@ -6607,6 +6607,7 @@ class Linter(DeclChecksMixin):
             if ptype.has('+N'):
                 return True, '', False
             # Tree is implicitly nullable — none is always a valid Tree value
+            p_base = self.resolve_alias(ptype.base)
             if p_base == 'Tree' or TRANSPILED_MODE:
                 return True, "", False
             return False, f"cannot assign none to non-nullable '{pname}'", False
